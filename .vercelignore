@@ -1,0 +1,4 @@
+# Only the static demo site is deployed to Vercel.
+/*
+!/web
+!/vercel.json

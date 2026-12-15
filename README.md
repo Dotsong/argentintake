@@ -50,6 +50,25 @@ On Windows, double-click `Start Argent Intake.bat`. To build a standalone
 
 Data is stored in `data/argentintake.db` (git-ignored). See `README.txt` for the user guide.
 
+## Online demo (Vercel)
+
+`web/` is a standalone, static demo of the whole app that any static host can serve.
+A service worker (`web_src/sw.js`) answers the app's `/api/` requests inside the
+visitor's browser using SQLite compiled to WebAssembly ([sql.js](https://github.com/sql-js/sql.js),
+MIT licence). It starts from a database of fictional example clients
+(`tools/example_cases.py`), and every date is moved so the examples line up with the
+visitor's today. Each visitor's changes stay in their own browser and can be cleared
+with **Reset demo**. Intake forms, import with OCR and the Medicare rules all work offline in the browser.
+
+**Deploy:** in Vercel, choose *Add New → Project*, import `Dotsong/argentintake` and keep
+the defaults. `vercel.json` serves the `web/` folder with no build step, and
+`.vercelignore` uploads only that folder.
+
+**After changing the app:** run `python build_web.py` (needs Node.js), then commit `web/`.
+
+The demo is a showcase only. Don't use a hosted copy for real client records:
+there are no logins, and the data lives in the visitor's browser.
+
 ## What it shares with MeridianDesk
 
 | MeridianDesk | Argent Intake |

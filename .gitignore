@@ -19,3 +19,6 @@ dist/
 Thumbs.db
 .DS_Store
 desktop.ini
+
+# Fictional demo database for the online showcase (no real data)
+!web/demo.db

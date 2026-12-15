@@ -888,3 +888,14 @@ select { max-width: 100%; }
 #cbody .kcard .meta .ep { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #cbody .kcard .bar { margin-top: 5px; height: 3px; }
 @media (max-width: 980px) { #cbody .board { grid-template-columns: repeat(5, minmax(150px, 1fr)); overflow-x: auto; } }
+
+/* ---------- phones: nothing wider than the screen ---------- */
+.grid > *, .viz-row > * { min-width: 0; }
+@media (max-width: 700px) {
+  .list li { flex-wrap: wrap; }
+  .list li .when { min-width: 0; }
+  .frow { grid-template-columns: 110px 1fr 24px; }
+  table.tbl { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .page-head .row { flex-wrap: wrap; }
+  .stepper button { padding: 6px 10px 6px 14px; font-size: 11.5px; }
+}
