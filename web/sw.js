@@ -5,7 +5,7 @@
    The API below mirrors server.py; keep the two in step. */
 importScripts("/vendor/sql-wasm.js", "/medicare.js");
 
-const DEMO_VERSION = "ee6b78054033";
+const DEMO_VERSION = "67eecd3ae323";
 const IDB_NAME = "argentintake-demo", IDB_STORE = "kv";
 
 self.addEventListener("install", () => self.skipWaiting());

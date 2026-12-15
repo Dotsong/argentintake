@@ -99,7 +99,12 @@ async function route() {
   const key = parts[0] || "";
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === key));
   $("#gresults").hidden = true;
-  view().innerHTML = `<p class="muted">Loading...</p>`;
+  // Redrawing the page you're already on (after a drag, a save, a status change...): keep the old
+  // content until the new one is ready and stay at the same scroll position.
+  const samePage = location.hash === route.lastHash && view().dataset.section === key;
+  route.lastHash = location.hash;
+  const y0 = window.scrollY;
+  if (!samePage) view().innerHTML = `<p class="muted">Loading...</p>`;
   try {
     switch (parts[0]) {
       case undefined: await dashboardView(); break;
@@ -113,6 +118,7 @@ async function route() {
       default: view().innerHTML = `<p>Page not found.</p>`;
     }
   } catch (e) { console.error(e); view().innerHTML = `<div class="card">Could not load this page: ${h(e.message)}</div>`; }
+  if (samePage) window.scrollTo({ top: y0, behavior: "instant" });
   const v = view();
   if (v.dataset.section !== key) {
     v.classList.remove("enter"); void v.offsetWidth; v.classList.add("enter"); v.dataset.section = key;

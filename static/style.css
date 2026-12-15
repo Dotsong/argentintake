@@ -1061,9 +1061,16 @@ a.hc:hover { border-color: var(--ink-3); }
 .vbar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; }
 .vbar > div { width: 100%; max-width: 34px; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; }
 .vbar b { font-size: 11.5px; margin-top: 3px; font-variant-numeric: tabular-nums; } .vbar span { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
-@media (max-width: 1100px) { .sched-wrap { grid-template-columns: minmax(0, 1fr); } .sched-panel { position: static; grid-template-columns: 1fr 1fr; } }
+@media (max-width: 1100px) { .sched-wrap { grid-template-columns: minmax(0, 1fr) 230px; gap: 12px; } .sched-panel { min-width: 0; grid-template-columns: minmax(0, 1fr); } .sched-panel > div { padding: 10px; min-width: 0; } .sched-panel input { width: 100%; box-sizing: border-box; } .plist .pcard, .pc-main { min-width: 0; } .pc-main > div { min-width: 0; overflow: hidden; } .pc-main b, .pc-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+/* narrow windows / iPad upright: panel above the calendar (drag down onto it; the page scrolls while dragging) */
+@media (max-width: 900px) {
+  .sched-wrap { grid-template-columns: minmax(0, 1fr); }
+  .sched-panel { position: static; order: -1; grid-template-columns: 1fr 1fr; align-items: start; }
+  .plist .pcard:nth-child(n+7) { display: none; }
+  .sp-people::after { content: "Search to find other clients."; display: block; font-size: 12px; color: var(--ink-3); margin-top: 6px; }
+}
+@media (max-width: 560px) { .sched-panel { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
-  .sched-panel { grid-template-columns: 1fr; }
   .tg-head, .tg-body { grid-template-columns: 44px repeat(var(--cols), minmax(0, 1fr)); }
   .tg-head a span { font-size: 10px; } .tg-head a b { font-size: 15px; } .tg-head a em { display: none; }
   .tg-hours span { font-size: 9.5px; right: 4px; }
@@ -1080,8 +1087,8 @@ a.hc:hover { border-color: var(--ink-3); }
 
 /* Scope of Appointment problems on the calendar */
 .appt.soa-bad { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--warn) 70%, transparent); }
-.appt .soa-flag { position: absolute; top: 3px; right: 5px; font: 700 9px var(--sans); letter-spacing: .04em; font-style: normal; color: #fff; background: var(--warn); border-radius: 4px; padding: 1px 4px; }
-.appt.short .soa-flag { top: 50%; transform: translateY(-50%); }
+.appt .soa-flag { position: absolute; bottom: 3px; right: 4px; font: 700 9px var(--sans); letter-spacing: .04em; font-style: normal; color: #fff; background: var(--warn); border-radius: 4px; padding: 1px 4px; }
+.appt.short .soa-flag { bottom: auto; top: 50%; transform: translateY(-50%); }
 .mchip.soa-bad { box-shadow: inset 0 0 0 1px var(--warn); }
 .warn { color: var(--warn); }
 #case-sched .list li.click { cursor: pointer; }

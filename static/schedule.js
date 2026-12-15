@@ -145,7 +145,18 @@ function beginDrag(el, payload, ev) {
   document.body.appendChild(ghost);
   document.body.classList.add("dragging");
   el.classList.add("drag-src");
-  return DND.cur = { el, payload, ghost, target: null, preview: null };
+  const d = DND.cur = { el, payload, ghost, target: null, preview: null, x: ev.clientX, y: ev.clientY };
+  // scroll the page while the pointer is held near the top or bottom edge, so a drop target that's
+  // off-screen (calendar below the To schedule list on smaller windows) can be reached
+  const tick = () => {
+    if (DND.cur !== d) return;
+    const edge = 70, vh = window.innerHeight;
+    const v = d.y < edge ? -Math.ceil((edge - d.y) / 4) : d.y > vh - edge ? Math.ceil((d.y - (vh - edge)) / 4) : 0;
+    if (v) { const before = window.scrollY; window.scrollBy(0, v); if (window.scrollY !== before) updateDrag(d, { clientX: d.x, clientY: d.y }); }
+    d.raf = requestAnimationFrame(tick);
+  };
+  d.raf = requestAnimationFrame(tick);
+  return d;
 }
 function dropTargetAt(x, y) {
   const hit = document.elementFromPoint(x, y);
@@ -162,6 +173,7 @@ function dropTargetAt(x, y) {
   return { zone, kind, date: zone.dataset.date || null };
 }
 function updateDrag(d, ev) {
+  d.x = ev.clientX; d.y = ev.clientY;
   d.ghost.style.transform = `translate(${ev.clientX + 12}px, ${ev.clientY + 10}px)`;
   const t = dropTargetAt(ev.clientX, ev.clientY);
   if (d.target?.zone !== t?.zone) { d.target?.zone.classList.remove("drop-over"); t?.zone.classList.add("drop-over"); }
@@ -179,6 +191,7 @@ function updateDrag(d, ev) {
   } else d.ghost.dataset.when = t ? (t.kind === "waiting" ? "To schedule" : fmtDay(t.date)) : "";
 }
 function abortDrag(d) {
+  cancelAnimationFrame(d.raf);
   d.ghost.remove(); d.preview?.remove(); d.target?.zone.classList.remove("drop-over");
   document.body.classList.remove("dragging"); d.el.classList.remove("drag-src"); DND.cur = null;
 }
