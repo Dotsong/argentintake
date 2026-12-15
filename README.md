@@ -63,6 +63,12 @@ Data is stored in `data/argentintake.db` (git-ignored). See `README.txt` for the
 | Safety check (pregnancy, blood thinners) | Compliance flags and enrollment windows (`medicare.js`) |
 | Kanban board, tasks, timeline, dashboard, search, themes, backups | Same, with the pipeline stages above |
 
+## Example cases
+
+`python tools/example_cases.py` (or `Load example cases.bat`) adds 12 fictional
+clients with a case of every type at every stage, plus 3 inbox intakes. Dates are
+relative to today. `--remove` (or `Remove example cases.bat`) deletes them.
+
 ## Test files
 
 `samples/` has five made-up messages (turning 65, a doctor leaving the network, a

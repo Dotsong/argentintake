@@ -45,6 +45,17 @@ Compliance checks  Upcoming appointments without a Scope of Appointment 48 hours
                    an election period, and Medicare numbers in the wrong format.
 
 ------------------------------------------------------------
+EXAMPLE CASES
+------------------------------------------------------------
+Double-click "Load example cases.bat" to add 12 made-up clients with a case of
+every type (new to Medicare, plan change, annual review, Medicare Supplement,
+Part D, service) at every stage, with tasks, calls, appointments, Scope of
+Appointment records, plans and intakes, plus 3 new intakes in the inbox.
+Some examples have deliberate compliance problems (a late SOA, a missing SOA,
+an unrecorded call) so the Compliance checks page has something to show.
+Then refresh the browser. "Remove example cases.bat" deletes them again.
+
+------------------------------------------------------------
 INTAKE FORMS ON A TABLET OR PHONE
 ------------------------------------------------------------
   - Double-click "Start Argent Intake (network intake).bat"

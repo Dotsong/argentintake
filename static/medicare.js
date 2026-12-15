@@ -141,7 +141,7 @@ const MEDICARE = (() => {
     }
     if (a.mbi && !mbiValid(a.mbi)) W(`Medicare number "${a.mbi}" isn't a valid MBI format. Check it against the card.`);
     if (kind !== "service" && !a.soa_signature) I("No Scope of Appointment yet. Get it at least 48 hours before a scheduled sales meeting (exceptions: meetings the client starts unscheduled, and appointments in the last 4 days of an enrollment period).");
-    if (a.soa_signature && a.soa_products) I(`Scope of Appointment signed on the form for: ${a.soa_products}. Check your carriers accept this format.`);
+    if (a.soa_signature && a.soa_products) I(`Scope of Appointment recorded for: ${a.soa_products}. Don't discuss other products without a new one, and check your carriers accept this format.`);
     const ag = age(a.dob, opts.on);
     const started = (d) => !d || parse(d) <= today0(opts.on);
     const elig = eligibilityMonth(a.dob);

@@ -412,7 +412,8 @@ async function caseDetail(id, tab) {
   const cl = c.client || {};
   const done = c.tasks.filter((t) => t.status === "done").length;
   T.innerHTML = `
-  ${flagsHtml(facts, c.intakes[0] ? c.intakes[0].kind : "beneficiary")}
+  ${flagsHtml({ ...facts, soa_signature: c.soa_signed_at || facts.soa_signature, soa_products: c.soa_products || facts.soa_products, contact_basis: facts.contact_basis || (c.client && c.client.ptc_date ? "ptc" : "") },
+    c.kind === "service" ? "service" : c.intakes[0] ? c.intakes[0].kind : "beneficiary")}
   <div class="grid g2">
     <div>
       <div class="card"><h3>Appointment &amp; Scope of Appointment</h3>
@@ -651,7 +652,8 @@ async function complianceView() {
   const open = cases.filter((c) => !["enrolled", "lost"].includes(c.status));
   const soa = open.filter((c) => c.appointment_at && c.appointment_at.slice(0, 10) >= today()).map((c) => ({ c, s: MEDICARE.soaCheck(c) }));
   const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
-  const calls = acts.filter((a) => ["call", "meeting"].includes(a.kind) && a.date >= since && (a.recorded !== "yes" || a.disclaimer_read !== "yes"));
+  const serviceCase = new Set(cases.filter((c) => c.kind === "service").map((c) => c.id));   // service calls aren't sales calls
+  const calls = acts.filter((a) => ["call", "meeting"].includes(a.kind) && a.date >= since && !serviceCase.has(a.case_id) && (a.recorded !== "yes" || a.disclaimer_read !== "yes"));
   const caseTitle = Object.fromEntries(cases.map((c) => [c.id, c.client_name || c.title]));
   const noPtc = clients.filter((c) => c.kind === "prospect" && !c.ptc_date);
   const badMbi = clients.filter((c) => c.mbi && !MEDICARE.mbiValid(c.mbi));
