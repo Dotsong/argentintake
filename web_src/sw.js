@@ -312,7 +312,7 @@ function dashboard(db) {
       pending_policies: n("SELECT COUNT(*) FROM policies WHERE status='pending'"),
     },
     pipeline,
-    weekly: counts.map((c, i) => ({ week: isoDay(new Date(start.getTime() + i * 7 * 864e5)), count: c })),
+    weekly: counts.map((c, i) => ({ week: isoDay(new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7 * i)), count: c })),   // calendar days, safe across daylight-saving changes
     intakes: all(db, "SELECT id,kind,name,summary,submitted_at FROM intakes WHERE status='new' ORDER BY submitted_at DESC LIMIT 6"),
     appointments: all(db, "SELECT c.id, c.title, c.appointment_at, c.appointment_type, c.soa_signed_at, c.soa_products, cl.name AS client_name FROM cases c " +
       "LEFT JOIN clients cl ON cl.id=c.client_id WHERE c.appointment_at!='' AND c.appointment_at IS NOT NULL AND substr(c.appointment_at,1,10)>=? " +
