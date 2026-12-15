@@ -32,6 +32,7 @@ const fmtDT = (d) => {
   const x = new Date(d.replace(" ", "T"));
   return isNaN(x) ? d : x.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 };
+const fmtShort = (d) => { const x = new Date((d || "").replace(" ", "T")); return isNaN(x) ? d : x.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
 const nl = (s) => h(s || "");
 const cap = (s) => (s || "").replace(/^./, (c) => c.toUpperCase());
 const splitList = (s) => (s || "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
@@ -304,15 +305,14 @@ const BOARD = ["new", "contacted", "appointment", "submitted", "enrolled"];
 async function casesView() {
   const list = await api(`cases?kind=${CS.kind}&q=${encodeURIComponent(CS.q)}`);
   view().innerHTML = `
-  <div class="page-head"><div><h1>Cases</h1><p>Every client conversation, from first contact to enrollment. Drag cards to move them along.</p></div><button class="btn primary" id="nc">New case</button></div>
-  <div class="row" style="margin-bottom:14px">
+  <div class="page-head compact"><div><h1>Cases</h1><p>From first contact to enrollment. Drag cards to move them along.</p></div></div>
+  <div class="row case-filters">
     <div class="seg" id="ck">${[["", "All"], ...CASE_KINDS].map(([v, t]) => `<button data-v="${v}" class="${CS.kind === v ? "on" : ""}">${t}</button>`).join("")}</div>
     <input id="cq" placeholder="Filter..." value="${h(CS.q)}" style="width:180px">
     <span class="grow"></span>
     <div class="seg" id="cm">${[["board", "Board"], ["list", "List"]].map(([v, t]) => `<button data-v="${v}" class="${CS.mode === v ? "on" : ""}">${t}</button>`).join("")}</div>
   </div>
   <div id="cbody"></div>`;
-  $("#nc").onclick = () => newCase();
   $$("#ck button").forEach((b) => b.onclick = () => { CS.kind = b.dataset.v; casesView(); });
   $$("#cm button").forEach((b) => b.onclick = () => { CS.mode = b.dataset.v; casesView(); });
   let tmr; $("#cq").oninput = (e) => { clearTimeout(tmr); tmr = setTimeout(() => { CS.q = e.target.value; casesView().then(() => { const i = $("#cq"); i.focus(); i.setSelectionRange(99, 99); }); }, 300); };
@@ -327,7 +327,7 @@ async function casesView() {
     const items = list.filter((c) => c.status === s);
     return `<div class="col" data-s="${s}"><h4>${lab("status", s)}<span>${items.length}</span></h4>${items.map((c) => `
       <div class="kcard" draggable="true" data-id="${c.id}">${pill("kind", c.kind)} ${c.priority !== "normal" ? pill("priority", c.priority) : ""}
-        <b>${h(c.client_name || c.title)}</b><div class="meta">${c.appointment_at ? `<span>${fmtDT(c.appointment_at)}</span>${soaPill(c)}` : ""}${c.election_period ? `<span>${h(c.election_period)}</span>` : ""}${c.effective_date ? `<span>Eff. ${fmtDate(c.effective_date)}</span>` : ""}</div>
+        <b>${h(c.client_name || c.title)}</b><div class="meta">${c.appointment_at ? `<span>${fmtShort(c.appointment_at)}</span>${soaPill(c)}` : ""}${c.effective_date && !c.appointment_at ? `<span>Eff. ${fmtDate(c.effective_date)}</span>` : ""}${c.election_period ? `<span class="ep" title="${h(c.election_period)}">${h(c.election_period)}</span>` : ""}</div>
         ${c.task_count ? `<div class="bar"><i style="width:${Math.round(100 * c.tasks_done / c.task_count)}%"></i></div>` : ""}</div>`).join("")}</div>`;
   }).join("")}</div>
   ${list.some((c) => c.status === "lost") ? `<p class="small muted">${list.filter((c) => c.status === "lost").length} closed / lost case(s) are in the List view.</p>` : ""}`;
