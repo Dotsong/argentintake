@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argent Intake</title>
+<script>
+  // Apply the saved theme before the page draws (no flash). "auto" follows Windows.
+  try { var t = localStorage.getItem("argent-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="seal"><img src="/icon.svg" alt=""></div><div><b>Argent Intake</b><small id="agency-name">Medicare client intake</small></div></div>
+    <nav class="nav" id="nav">
+      <a href="#/" data-r="">Dashboard</a>
+      <div class="sec">Clients</div>
+      <a href="#/intakes" data-r="intakes">Intake inbox <span class="badge" id="nb-intake" hidden></span></a>
+      <a href="#/cases" data-r="cases">Cases</a>
+      <a href="#/clients" data-r="clients">Clients</a>
+      <a href="#/policies" data-r="policies">Book of business</a>
+      <div class="sec">Agency</div>
+      <a href="#/compliance" data-r="compliance">Compliance checks</a>
+      <a href="#/settings" data-r="settings">Settings &amp; backup</a>
+    </nav>
+    <div style="margin-top:auto"></div>
+    <div class="theme-switch" id="theme-switch" role="group" aria-label="Theme">
+      <button data-t="auto" title="Follow Windows setting">Auto</button><button data-t="light">Light</button><button data-t="dark">Dark</button>
+    </div>
+    <div class="foot" style="margin-top:0">Runs only on this computer.<br>Data: data/argentintake.db</div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="search"><input id="gsearch" placeholder="Search clients, cases, intakes, plans, Medicare numbers..." autocomplete="off"><div class="results" id="gresults" hidden></div></div>
+      <span class="grow"></span>
+      <a class="btn" href="/intake" target="_blank">Open intake forms</a>
+      <button class="btn primary" id="new-case">New case</button>
+    </div>
+    <div id="view"></div>
+  </main>
+</div>
+<script src="/intake.js"></script>
+<script src="/medicare.js"></script>
+<script src="/app.js"></script>
+<script src="/importer.js"></script>
+</body>
+</html>

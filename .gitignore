@@ -1,0 +1,21 @@
+# Client data - never commit (Medicare numbers and health information)
+data/
+*.db
+*.db-journal
+*.db-wal
+
+# Python
+__pycache__/
+*.pyc
+
+# Built executable and PyInstaller output
+ArgentIntake.exe
+Argent Intake (network intake).bat
+build/
+dist/
+*.spec
+
+# OS clutter
+Thumbs.db
+.DS_Store
+desktop.ini

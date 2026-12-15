@@ -1,0 +1,106 @@
+Argent Intake
+Client intake and case management for a Medicare insurance agency, running
+entirely on your own Windows computer.
+
+------------------------------------------------------------
+FIRST-TIME SETUP (about 3 minutes)
+------------------------------------------------------------
+1. Install Python 3.10 or newer from https://www.python.org/downloads/windows/
+   On the first installer screen, tick "Add python.exe to PATH".
+2. Unzip this Argent Intake folder somewhere permanent, e.g. Documents\Argent Intake.
+3. Double-click "Start Argent Intake.bat".
+   A black window opens and your browser shows the app at http://127.0.0.1:8770
+   Keep the black window open while you work; close it to stop the app.
+4. Go to Settings: enter your agency name, agent name, NPN, the carriers you
+   are appointed with, and the TPMO numbers (how many organizations and plans
+   you represent). The TPMO disclaimer on the intake forms uses these numbers.
+
+------------------------------------------------------------
+WHAT'S INSIDE
+------------------------------------------------------------
+Dashboard          Which enrollment season is open (AEP / MA-OEP) and for how long,
+                   new intakes, open cases, appointments this week (with any Scope
+                   of Appointment problems), clients turning 65, pending
+                   applications, tasks due, pipeline and intakes per week.
+Intake inbox       Forms submitted by clients, referral partners and existing
+                   clients. Each shows compliance flags and the enrollment windows
+                   that apply. "Accept -> create case" makes a client record and a
+                   case with starter tasks.
+Cases              Board: New, Contacted, Appointment set, Application submitted,
+                   Enrolled (closed / lost cases are in the List view). Drag cards
+                   between columns. Each case has an Overview (appointment and SOA
+                   check, client, enrollment windows), Tasks, Activity (calls,
+                   meetings, emails, notes, with "recorded?" and "TPMO disclaimer
+                   read?"), Plans, and the original Intake.
+                   "Record application" adds the plan to the client's book of
+                   business, logs it and moves the case to Application submitted.
+                   When the carrier approves it, edit the plan to Active and the
+                   case moves to Enrolled.
+Clients            Beneficiaries, prospects, caregivers and referral partners.
+                   Medicare numbers are masked until you click "show".
+Book of business   Every plan your clients hold or applied for. Export to CSV.
+Compliance checks  Upcoming appointments without a Scope of Appointment 48 hours
+                   ahead, calls not marked recorded or without the disclaimer,
+                   prospects without permission to contact, applications without
+                   an election period, and Medicare numbers in the wrong format.
+
+------------------------------------------------------------
+INTAKE FORMS ON A TABLET OR PHONE
+------------------------------------------------------------
+  - Double-click "Start Argent Intake (network intake).bat"
+  - The black window shows an address like http://192.168.1.20:8770/intake
+  - Open it on the tablet (same Wi-Fi). Those devices can ONLY see the
+    intake forms; everything else stays private to this computer.
+  - If Windows asks about the firewall, allow Python on PRIVATE networks only.
+  - Three forms: "Get help with Medicare" (new clients), "I'm already a
+    client" (service requests) and "Refer someone".
+  - The client form includes an optional Scope of Appointment (products +
+    typed signature) and a permission-to-contact checkbox. If your carriers
+    require their own SOA form, use theirs and record it on the case.
+
+------------------------------------------------------------
+IMPORTING FROM AN EMAIL, TEXT, LETTER OR PAPER FORM
+------------------------------------------------------------
+  - Intake inbox -> "Import email, text or PDF". Paste the message, or drop
+    in a file: .txt, .eml (saved from Outlook or Gmail), a PDF, or a photo
+    of a paper form (JPG/PNG).
+  - Scanned PDFs and photos are read with built-in text recognition (OCR)
+    on this computer, offline. It takes a few seconds per page.
+  - Argent Intake fills in what it finds: name, contact details, date of
+    birth, ZIP, Medicare number, Part A/B dates, current coverage and
+    carrier, employer coverage end date, move date, Medicaid / Extra Help,
+    the reason, doctors, prescriptions with strength, pharmacy, conditions
+    for special needs plans, tobacco, language, power of attorney, and on a
+    paper form the ticked Scope of Appointment products. Filled fields are
+    highlighted. Check and correct everything, then click "Create intake".
+  - Letters that refer someone become a Referral. A referral is NOT
+    permission to call the person, unless they asked to be contacted.
+  - Six made-up samples are in the samples folder and on the import screen.
+    Delete the sample intakes when you're done; they are tagged "sample".
+
+------------------------------------------------------------
+ENROLLMENT WINDOWS (decision support only)
+------------------------------------------------------------
+From a client's date of birth, Medicare dates, coverage and answers, the app
+shows which windows are open or coming up: Initial Enrollment Period, General
+Enrollment Period, Medigap open enrollment, Annual Enrollment Period, Medicare
+Advantage Open Enrollment, and special enrollment periods (losing employer
+coverage, moving, Medicaid / Extra Help, living in a facility, chronic
+condition C-SNP, 5-star plan). Always confirm the election period with the
+carrier or CMS before submitting an application.
+
+------------------------------------------------------------
+MAKING AN .EXE (optional)
+------------------------------------------------------------
+Double-click "Build Argent Intake exe.bat" (needs Python and an internet
+connection the first time). ArgentIntake.exe appears in this folder and uses
+the same data folder. Windows SmartScreen may warn the first time because the
+.exe is not code-signed: choose "More info" > "Run anyway".
+
+------------------------------------------------------------
+BACKUPS AND PRIVACY
+------------------------------------------------------------
+A backup is made automatically the first time you start the app each day
+(data\backups, last 30 kept). Settings -> "Back up now" or "Export everything".
+Client data includes Medicare numbers and health information: turn on
+BitLocker, use a Windows password, and keep backups encrypted.
