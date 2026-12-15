@@ -139,6 +139,24 @@ CREATE TABLE IF NOT EXISTS policies (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+-- Calendar: consultations, plan reviews, enrollment appointments, service calls, seminars
+CREATE TABLE IF NOT EXISTS appointments (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+  case_id INTEGER REFERENCES cases(id) ON DELETE SET NULL,
+  title TEXT,                           -- for seminars / meetings / blocked time without a client
+  kind TEXT DEFAULT 'consultation',     -- consultation | plan_review | enrollment | annual_review | follow_up | service | seminar | meeting | blocked
+  status TEXT DEFAULT 'scheduled',      -- waiting (to schedule) | scheduled | confirmed | checked_in | completed | no_show | cancelled
+  start TEXT, "end" TEXT,               -- local time 'YYYY-MM-DDTHH:MM'; empty while on the To schedule list
+  duration INTEGER DEFAULT 60,          -- minutes
+  room TEXT,                            -- where: Office, Phone, Video, Client's home...
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_appt_start ON appointments(start);
+CREATE INDEX IF NOT EXISTS ix_appt_client ON appointments(client_id);
+CREATE INDEX IF NOT EXISTS ix_appt_case ON appointments(case_id);
+
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS ix_cases_client ON cases(client_id);
 CREATE INDEX IF NOT EXISTS ix_policies_client ON policies(client_id);
@@ -158,6 +176,7 @@ WRITABLE = {
     "intakes": ["kind", "status", "name", "email", "phone", "summary", "data", "client_id", "case_id"],
     "policies": ["client_id", "case_id", "carrier", "plan_name", "plan_type", "plan_id", "effective_date",
                  "end_date", "status", "confirmation", "premium", "notes"],
+    "appointments": ["client_id", "case_id", "title", "kind", "status", "start", "end", "duration", "room", "notes"],
 }
 SEARCH_COLS = {
     "clients": ["name", "email", "phone", "zip", "county", "mbi", "notes"],
@@ -165,6 +184,7 @@ SEARCH_COLS = {
     "intakes": ["name", "email", "phone", "summary", "data"],
     "policies": ["carrier", "plan_name", "plan_id", "confirmation", "notes"],
     "activities": ["summary", "outcome", "next_steps"],
+    "appointments": ["title", "notes", "room"],
 }
 ORDER = {
     "clients": "name COLLATE NOCASE",
@@ -173,9 +193,12 @@ ORDER = {
     "activities": "date DESC, id DESC",
     "intakes": "submitted_at DESC",
     "policies": "effective_date DESC, id DESC",
+    "appointments": "start IS NULL, start, id",
 }
 SETTING_KEYS = ("agency_name", "agent_name", "agent_npn", "agency_phone", "agency_email", "states",
-                "tpmo_orgs", "tpmo_plans", "carriers", "seeded")
+                "tpmo_orgs", "tpmo_plans", "carriers", "seeded",
+                # scheduling (same settings as MeridianDesk)
+                "sched_hours", "sched_slot", "sched_days", "sched_rooms", "sched_durations")
 
 INTAKE_KINDS = ("beneficiary", "referral", "service")
 
@@ -557,6 +580,11 @@ class Handler(BaseHTTPRequestHandler):
         if table == "policies":
             sql = "SELECT p.*, cl.name AS client_name FROM policies p LEFT JOIN clients cl ON cl.id=p.client_id"
             order = "p.effective_date DESC, p.id DESC"
+        if table == "appointments":           # date range: ?from=YYYY-MM-DD&to=YYYY-MM-DD (to is exclusive)
+            if q.get("from"):
+                where.append("start >= ?"); args.append(q["from"])
+            if q.get("to"):
+                where.append("start < ?"); args.append(q["to"])
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += f" ORDER BY {order} LIMIT {min(int(q.get('limit', 1000)), 5000)}"
@@ -628,6 +656,9 @@ class Handler(BaseHTTPRequestHandler):
         "service": ["Review the request", "Contact the carrier / Medicare if needed", "Update the client",
                     "Close out and note the outcome"],
     }
+    # First appointment for each case type: (kind, minutes). Service requests get none.
+    FIRST_APPT = {"new_to_medicare": ("consultation", 60), "plan_change": ("plan_review", 45),
+                  "annual_review": ("annual_review", 30), "medigap": ("consultation", 60), "part_d": ("plan_review", 45)}
     CASE_LABEL = {"new_to_medicare": "New to Medicare", "plan_change": "Plan change", "annual_review": "Annual review",
                   "medigap": "Medicare Supplement", "part_d": "Part D", "service": "Service request"}
 
@@ -696,6 +727,15 @@ class Handler(BaseHTTPRequestHandler):
             if soa_signed and t.startswith("Get Scope of Appointment"):
                 continue
             con.execute("INSERT INTO tasks(case_id,title,sort) VALUES (?,?,?)", (cid, t, i))
+        # Ready to book: the new case goes on the calendar's "To schedule" list - unless it's a
+        # referral the person hasn't agreed to (they must not be called) or a quick service request
+        appt = self.FIRST_APPT.get(kind)
+        if appt and not (it["kind"] == "referral" and not str(answers.get("beneficiary_aware", "")).startswith("Yes")):
+            con.execute("INSERT INTO appointments(client_id,case_id,kind,status,duration,room,notes) VALUES (?,?,?,?,?,?,?)",
+                        (client_id, cid, appt[0], "waiting", appt[1],
+                         {"phone": "Phone", "video": "Video", "in_person": "Office"}.get(
+                             (answers.get("meeting_preference") or "").lower().replace(" ", "_"), ""),
+                         f"From intake #{iid}" + (f" · prefers {answers['preferred_dates']}" if answers.get("preferred_dates") else "")))
         con.execute("UPDATE intakes SET status='accepted', client_id=?, case_id=? WHERE id=?", (client_id, cid, iid))
         return {"case_id": cid, "client_id": client_id}
 

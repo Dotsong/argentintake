@@ -28,6 +28,15 @@ on the same architecture as [MeridianDesk](https://github.com/Dotsong/meridian-)
     POA, dementia, duals, ESRD, interpreter needed and employer coverage ending soon.
   - The Scope of Appointment 48-hour check.
   - Medicare Beneficiary Identifier (MBI) format validation and masking.
+- **Schedule** (the same system as MeridianDesk): day, week and month calendar, a timeline,
+  a list and day, month and 3-month summaries. Drag clients from the side panel onto the
+  calendar, drag appointments between times and days, resize them, or drag them back onto
+  the **To schedule** list, where newly accepted cases wait to be booked. Each booking can
+  be undone. Sales appointments show their **Scope of Appointment** status (✓, under
+  48 hours, or missing), and a case's appointment field follows the calendar.
+  Appointment types: consultation, plan review, enrollment, annual review, follow-up call,
+  service call, seminar, meeting and blocked time. Office hours, slot size, open days,
+  locations and default lengths are in Schedule settings.
 - **Book of business**: every plan your clients hold or applied for, with CSV export.
 - **Compliance checks**: missing or late SOAs, unrecorded calls or calls without the
   TPMO disclaimer, prospects without permission to contact, applications with no
@@ -81,6 +90,7 @@ there are no logins, and the data lives in the visitor's browser.
 | Importer: eml decoding, sentence rules, paper-form tidy-up, pdf.js + Tesseract OCR | Same plumbing, with a Medicare vocabulary (carriers, MBI, Part A/B, SEP triggers, drugs, SNP conditions) |
 | Safety check (pregnancy, blood thinners) | Compliance flags and enrollment windows (`medicare.js`) |
 | Kanban board, tasks, timeline, dashboard, search, themes, backups | Same, with the pipeline stages above |
+| Schedule: calendar, timeline, list, drag-and-drop panel, waiting list, summaries (`schedule.js`) | Same, with Medicare appointment types, a "To schedule" list, SOA status on every sales appointment, and case sync |
 
 ## Example cases
 

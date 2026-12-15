@@ -61,6 +61,7 @@ def build_db(path):
     # The demo doesn't need the "[example]" tags the desktop loader uses for removal
     con.execute("UPDATE clients SET notes='Fictional demo client.' WHERE notes LIKE '%[example]%'")
     con.execute("UPDATE policies SET notes='' WHERE notes='[example]'")
+    con.execute("UPDATE appointments SET notes=TRIM(REPLACE(notes, '[example]', ''))")
     con.commit()
     con.execute("VACUUM")
     con.close()

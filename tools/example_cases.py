@@ -28,8 +28,16 @@ def day(n):
 
 
 def at(days, hour, minute=0):
-    t = dt.datetime.combine(TODAY + dt.timedelta(days=days), dt.time(hour, minute))
-    return t.strftime("%Y-%m-%dT%H:%M")
+    """A weekday date-time `days` from today (weekends move to the nearest weekday, away from today)."""
+    d = TODAY + dt.timedelta(days=days)
+    while d.weekday() >= 5:
+        d += dt.timedelta(days=1 if days >= 0 else -1)
+    return dt.datetime.combine(d, dt.time(hour, minute)).strftime("%Y-%m-%dT%H:%M")
+
+
+def monday(weeks):
+    """Monday of this week + `weeks` weeks."""
+    return TODAY - dt.timedelta(days=TODAY.weekday()) + dt.timedelta(weeks=weeks)
 
 
 def stamp(days, hour=10):
@@ -207,7 +215,7 @@ def examples():
                 reason="Moved or moving", reason_detail="Moved here from Ohio last month. Is my Plan F still good, and do I need a new drug plan?",
                 prescriptions="Tamsulosin 0.4 mg daily\nOmeprazole 20 mg daily", permission_to_contact="yes")),
             case=dict(kind="medigap", status="appointment", appointment_at=at(1, 15), appointment_type="video",
-                      soa_signed_at=at(0, 9), soa_products=SOA_GAP, soa_method="Email / text link", election_period="SEP - moved",
+                      soa_hours_before=30, soa_products=SOA_GAP, soa_method="Email / text link", election_period="SEP - moved",
                       description="Medigap Plan F moves with him (rates may change by state). Part D plan must change - new region. SOA came in late: note the exception or reschedule."),
             tasks=[("Check Medigap open enrollment or guaranteed-issue rights", True, -15), ("Compare Part D plans in the new region", False, 1),
                    ("Submit application", False, 5)],
@@ -288,6 +296,32 @@ INBOX = [
         request_detail="Pharmacy says my Eliquis needs prior approval on the new plan.", urgency="urgent", preferred_contact="Phone")),
 ]
 
+# Extra calendar entries per example client: (days from today, hour, minute, kind, status, minutes, where, notes).
+# days=None puts the appointment on the "To schedule" list. The case's own appointment is added automatically.
+APPTS = {
+    "Gloria Mendes": [(-10, 11, 0, "follow_up", "completed", 15, "Phone", "First call")],
+    "Walter Briggs": [(None, 0, 0, "consultation", "waiting", 60, "Office", "Book once the employer has signed the CMS-L564")],
+    "Henry Castillo": [(6, 11, 30, "follow_up", "scheduled", 15, "Phone", "Check the new ID card arrived")],
+    "Ruth Abernathy": [(-38, 10, 0, "plan_review", "completed", 45, "Office", "")],
+    "Evelyn Park": [(None, 0, 0, "annual_review", "waiting", 45, "Client's home", "At Maple Grove with Grace (POA) and a Korean interpreter")],
+    "Samuel Ortiz": [(-54, 14, 0, "annual_review", "completed", 50, "Office", "With his wife")],
+    "Patricia Nolan": [(20, 10, 0, "follow_up", "scheduled", 15, "Phone", "60-day check-in")],
+    "Annie Liu": [(-6, 16, 0, "follow_up", "completed", 15, "Phone", "Extra Help approval letter received")],
+    "Joseph Wright": [(-6, 14, 0, "plan_review", "no_show", 45, "Phone", "No answer, voicemail left")],
+    "Carol Whitfield": [(0, 15, 30, "service", "scheduled", 15, "Phone", "Text the temporary ID card, confirm the pharmacy has it")],
+    "Bernard Hayes": [(2, 10, 30, "service", "confirmed", 30, "Phone", "Call with his doctor's office about the appeal")],
+}
+CASE_APPT = {"new_to_medicare": "consultation", "plan_change": "plan_review", "annual_review": "annual_review", "medigap": "consultation", "part_d": "plan_review"}
+WHERE = {"phone": "Phone", "video": "Video", "in_person": "Office"}
+
+
+def add_appt(con, start, kind, status, minutes, where, notes, client_id=None, case_id=None, title=None):
+    end = ""
+    if start:
+        end = (dt.datetime.strptime(start, "%Y-%m-%dT%H:%M") + dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M")
+    con.execute('INSERT INTO appointments(client_id,case_id,title,kind,status,start,"end",duration,room,notes) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                (client_id, case_id, title, kind, status, start or "", end, minutes, where, notes))
+
 
 def add(con):
     exists = con.execute("SELECT COUNT(*) FROM clients WHERE notes LIKE ?", (f"%{TAG}%",)).fetchone()[0]
@@ -305,11 +339,23 @@ def add(con):
         k = ex["case"]
         k.update(title=f"{c['name']} - {labels[k['kind']]}", client_id=cid, agent=k.get("agent", "Jordan Lee"))
         k.setdefault("priority", "normal")
+        before = k.pop("soa_hours_before", None)
+        if before:
+            k["soa_signed_at"] = (dt.datetime.strptime(k["appointment_at"], "%Y-%m-%dT%H:%M") - dt.timedelta(hours=before)).strftime("%Y-%m-%dT%H:%M")
         cols = list(k)
         created = stamp(min(-1, (ex["intake"] or {}).get("days", -20)))
         case_id = con.execute(f"INSERT INTO cases({','.join(cols)}, created_at, updated_at) VALUES ({','.join('?' * len(cols))}, ?, ?)",
                               [k[x] for x in cols] + [created, stamp(-1)]).lastrowid
         n_cases += 1
+        # calendar: the case's own appointment, plus the extra entries above
+        if k.get("appointment_at"):
+            past = k["appointment_at"] < NOW.strftime("%Y-%m-%dT%H:%M")
+            add_appt(con, k["appointment_at"], CASE_APPT.get(k["kind"], "consultation"),
+                     "completed" if past else ("confirmed" if k.get("soa_signed_at") else "scheduled"),
+                     {"consultation": 60, "plan_review": 45, "annual_review": 30}[CASE_APPT.get(k["kind"], "consultation")],
+                     WHERE.get(k.get("appointment_type"), "Office"), "", cid, case_id)
+        for days_, hh, mm, kind, st, mins, where, note in APPTS.get(c["name"], []):
+            add_appt(con, None if days_ is None else at(days_, hh, mm), kind, st, mins, where, note, cid, case_id)
         for i, (title, done, due) in enumerate(ex["tasks"]):
             con.execute("INSERT INTO tasks(case_id,title,status,due_date,sort,assignee) VALUES (?,?,?,?,?,?)",
                         (case_id, title, "done" if done else "todo", day(due), i, "Jordan Lee"))
@@ -330,13 +376,22 @@ def add(con):
                         (it["kind"], "accepted", ans["name"], ans.get("email", ""), ans.get("phone", ""),
                          (ans.get("reason_detail") or ans.get("referral_detail") or ans.get("request_detail") or "")[:300],
                          json.dumps(ans), cid, case_id, stamp(it["days"], 9)))
+    # Agency events without a client (tagged so --remove finds them)
+    for w in range(-4, 4):
+        d = monday(w)
+        start = f"{d.isoformat()}T09:00"
+        add_appt(con, start, "meeting", "completed" if d < TODAY else "scheduled", 30, "Office", TAG, title="Team huddle")
+    add_appt(con, at(-14, 14, 0), "seminar", "completed", 90, "Bayview Library", f"{TAG} 14 attendees, 5 asked for a call", title="Medicare 101 seminar")
+    add_appt(con, at(7, 14, 0), "seminar", "scheduled", 90, "Bayview Library", f"{TAG} Bring sign-in sheets and the TPMO disclaimer slide", title="Medicare 101 seminar")
+    add_appt(con, at(3, 12, 0), "blocked", "scheduled", 60, "", TAG, title="Carrier certification webinar")
     for it in INBOX:
         ans = dict(name=it["name"], phone=it.get("phone", ""), email=it.get("email", ""), **it["answers"], sample="yes")
         con.execute("INSERT INTO intakes(kind,status,name,email,phone,summary,data,submitted_at) VALUES (?,?,?,?,?,?,?,?)",
                     (it["kind"], "new", it["name"], ans["email"], ans["phone"],
                      (ans.get("reason_detail") or ans.get("referral_detail") or ans.get("request_detail") or "")[:300],
                      json.dumps(ans), stamp(it["days"], 11)))
-    print(f"Added {n_cases} example cases (all 6 case types) and {len(INBOX)} new intakes in the inbox.")
+    n_appts = con.execute("SELECT COUNT(*) FROM appointments").fetchone()[0]
+    print(f"Added {n_cases} example cases (all 6 case types), {len(INBOX)} new intakes in the inbox and the appointments that go with them ({n_appts} on the calendar).")
 
 
 def remove(con):
@@ -346,7 +401,8 @@ def remove(con):
     if ids:
         cases = con.execute(f"DELETE FROM cases WHERE client_id IN ({q})", ids).rowcount
         con.execute(f"DELETE FROM intakes WHERE client_id IN ({q})", ids)
-        con.execute(f"DELETE FROM clients WHERE id IN ({q})", ids)   # plans are removed with the client
+        con.execute(f"DELETE FROM clients WHERE id IN ({q})", ids)   # plans and appointments are removed with the client
+    con.execute("DELETE FROM appointments WHERE client_id IS NULL AND notes LIKE ?", (f"%{TAG}%",))
     names = [i["name"] for i in INBOX]
     inbox = con.execute(f"DELETE FROM intakes WHERE status='new' AND data LIKE ? AND name IN ({','.join('?' * len(names))})",
                         ['%"sample": "yes"%'] + names).rowcount

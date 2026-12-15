@@ -107,6 +107,7 @@ async function route() {
       case "cases": parts[1] ? await caseDetail(+parts[1], parts[2] || "overview") : await casesView(); break;
       case "clients": parts[1] ? await clientDetail(+parts[1]) : await clientsView(); break;
       case "policies": await policiesView(); break;
+      case "schedule": await scheduleView(parts); break;
       case "compliance": await complianceView(); break;
       case "settings": await settingsView(); break;
       default: view().innerHTML = `<p>Page not found.</p>`;
@@ -194,6 +195,7 @@ async function dashboardView() {
   </div>
   <div class="viz-row two">${pipelineCard(d.pipeline)}${weeklyCard(d.weekly)}</div>
   <div class="grid g2">
+    <div id="dash-today"></div>
     <div class="card"><h3>New intakes <a class="small" href="#/intakes">Inbox →</a></h3>
       ${d.intakes.length ? `<ul class="list">${d.intakes.map((i) => `<li>${pill("kind", i.kind)}<a href="#/intakes/${i.id}">${h(i.name)}</a><span class="muted small grow">${h((i.summary || "").slice(0, 70))}</span><span class="muted small">${fmtDate(i.submitted_at)}</span></li>`).join("")}</ul>` : `<div class="empty">No new intakes. Share the intake form or import an email.</div>`}
     </div>
@@ -208,6 +210,7 @@ async function dashboardView() {
     </div>
     ${d.pending_policies.length ? `<div class="card"><h3>Pending applications <a class="small" href="#/policies">Book →</a></h3><ul class="list">${d.pending_policies.map((p) => `<li><a href="#/clients/${p.client_id}">${h(p.client_name || "")}</a><span class="grow small">${h(p.carrier || "")} ${h(p.plan_name || "")} ${p.plan_type ? `(${h(p.plan_type)})` : ""}</span><span class="small muted">eff. ${fmtDate(p.effective_date) || "TBD"}</span></li>`).join("")}</ul></div>` : ""}
   </div>`;
+  todayScheduleCard($("#dash-today")).catch((e) => console.error(e));
 }
 function greeting() { const hr = new Date().getHours(); return hr < 12 ? "morning" : hr < 18 ? "afternoon" : "evening"; }
 function pipelineCard(p) {
@@ -384,7 +387,7 @@ async function caseDetail(id, tab) {
       ${c.client_name ? `<a href="#/clients/${c.client_id}">${h(c.client_name)}</a>` : ""}
       ${c.agent ? `<span class="muted small">Agent: ${h(c.agent)}</span>` : ""}
       ${c.election_period ? `<span class="pill">${h(c.election_period)}</span>` : ""}</div></div>
-    <div class="row no-print"><button class="btn" id="appt">${c.appointment_at ? "Change appointment" : "Set appointment"}</button><button class="btn jade" id="enr">Record application</button><button class="btn" id="edit">Edit</button><button class="btn" onclick="print()">Print</button><button class="btn danger" id="del">Delete</button></div></div>
+    <div class="row no-print"><button class="btn" id="appt">Book appointment</button><button class="btn jade" id="enr">Record application</button><button class="btn" id="edit">Edit</button><button class="btn" onclick="print()">Print</button><button class="btn danger" id="del">Delete</button></div></div>
   <div class="stepper">${PIPELINE.slice(0, 5).map(([k, t], i) => { const cur = PIPELINE.findIndex(([x]) => x === c.status); return `<button data-s="${k}" class="${i < cur ? "past" : i === cur ? "on" : ""}">${t}</button>`; }).join("")}<button data-s="lost" class="${c.status === "lost" ? "on lost" : "lostbtn"}">Close / lost</button></div>
   <div class="tabs">${tabs.map(([k, t]) => `<a href="#/cases/${id}/${k}" class="${tab === k ? "on" : ""}">${t}</a>`).join("")}</div>
   <div id="tab"></div>`;
@@ -396,7 +399,7 @@ async function caseDetail(id, tab) {
   $("#edit").onclick = async () => openModal({ title: "Edit case", fields: await caseFields(), values: c, wide: true,
     onSave: async (v) => { await api(`cases/${id}`, { method: "PUT", body: v }); route(); } });
   $("#del").onclick = async () => { if (confirmBox("Delete this case with its tasks and activity log? Plans stay on the client's record.")) { await api(`cases/${id}`, { method: "DELETE" }); location.hash = "#/cases"; } };
-  $("#appt").onclick = () => appointmentModal(c);
+  $("#appt").onclick = () => apptEditor({ client_id: c.client_id || "", case_id: c.id, kind: KIND_FOR_CASE[c.kind] || "consultation", date: today() });
   $("#enr").onclick = () => enrollModal(c);
   const T = $("#tab");
   if (tab === "tasks") return caseTasks(c, T);
@@ -417,8 +420,9 @@ async function caseDetail(id, tab) {
   <div class="grid g2">
     <div>
       <div class="card"><h3>Appointment &amp; Scope of Appointment</h3>
-        ${c.appointment_at ? `<div class="big-when">${fmtDT(c.appointment_at)} ${pill("appointment_type", c.appointment_type)}</div>` : `<div class="muted">No appointment set.</div>`}
-        ${soa.text ? `<div class="soa ${soa.status}">${h(soa.text)}</div>` : ""}
+        ${c.appointment_at ? `<div class="big-when">${fmtDT(c.appointment_at)} ${pill("appointment_type", c.appointment_type)}</div>` : ""}
+        ${soa.text && c.appointment_at ? `<div class="soa ${soa.status}">${h(soa.text)}</div>` : ""}
+        <div id="case-sched"></div>
         ${c.soa_method ? `<div class="small muted">Method: ${h(c.soa_method)}</div>` : ""}
         ${!c.soa_signed_at && c.kind !== "service" ? `<div class="row" style="margin-top:8px"><button class="btn sm" id="soa-now">Record SOA signed now</button></div>` : ""}
       </div>
@@ -441,6 +445,7 @@ async function caseDetail(id, tab) {
         ${c.effective_date ? `<dt>Effective</dt><dd>${fmtDate(c.effective_date)}</dd>` : ""}${c.follow_up ? `<dt>Follow-up</dt><dd>${fmtDate(c.follow_up)}</dd>` : ""}<dt>Created</dt><dd>${fmtDate(c.created_at)}</dd></dl>
         ${c.tasks.length ? `<div class="bar"><i style="width:${Math.round(100 * done / c.tasks.length)}%"></i></div>` : ""}</div>
     </div></div>`;
+  caseScheduleCard(c, $("#case-sched", T)).catch((e) => console.error(e));
   $("[data-show]", T) && ($("[data-show]", T).onclick = (e) => { const m = $(".mbi", T); m.textContent = MEDICARE.mbiFormat(m.dataset.mbi); e.target.remove(); });
   $("#soa-now") && ($("#soa-now").onclick = () => openModal({
     title: "Record Scope of Appointment", saveLabel: "Save",
@@ -449,20 +454,6 @@ async function caseDetail(id, tab) {
     values: { soa_signed_at: new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16), soa_products: SOA_PRODUCTS.slice(0, 2).join(", ") },
     onSave: async (v) => { await api(`cases/${id}`, { method: "PUT", body: v }); route(); },
   }));
-}
-
-function appointmentModal(c) {
-  openModal({
-    title: "Appointment", saveLabel: "Save appointment",
-    fields: [{ k: "appointment_at", label: "Date and time", type: "datetime-local", req: true },
-      { k: "appointment_type", label: "Type", type: "select", opts: [["phone", "Phone"], ["video", "Video"], ["in_person", "In person"]] }],
-    values: c, extra: `<div class="full preview" id="soa-pv" style="grid-column:1/-1"></div>`,
-    onInput: (v, bg) => { const s = MEDICARE.soaCheck({ ...c, ...v }); $("#soa-pv", bg).innerHTML = s.text ? `<div class="soa ${s.status}">${h(s.text)}</div>` : ""; },
-    onSave: async (v) => {
-      await api(`cases/${c.id}`, { method: "PUT", body: { ...v, status: ["new", "contacted"].includes(c.status) ? "appointment" : c.status } });
-      route();
-    },
-  });
 }
 
 async function enrollModal(c) {
@@ -613,12 +604,14 @@ async function clientDetail(id) {
     <div class="row"><button class="btn primary" id="nca">New case</button><button class="btn" id="ed">Edit</button><button class="btn danger" id="dl">Delete</button></div></div>
   <div class="grid g2"><div><div class="card"><h3>Details</h3><dl class="kv">${CLIENT_FIELDS.filter((f) => !["name", "kind"].includes(f.k) && c[f.k]).map((f) => `<dt>${f.label}</dt><dd>${
       f.k === "mbi" ? `<span class="mbi" data-mbi="${h(c.mbi)}">${h(MEDICARE.mbiMask(c.mbi))}</span> <button class="btn ghost sm" data-show>show</button>${mbiBad ? ' <span class="pill urgent">check format</span>' : ""}` : f.type === "date" ? fmtDate(c[f.k]) : nl(c[f.k])}</dd>`).join("") || "<dd class='muted'>No details.</dd>"}</dl></div>
+    <div id="client-sched"></div>
     <div class="card"><h3>Plans</h3>${c.policies.length ? policyRows(c.policies) : `<div class="empty">No plans recorded.</div>`}</div>
     <div class="card"><h3>Cases</h3>${c.cases.length ? `<ul class="list">${c.cases.map((x) => `<li>${pill("kind", x.kind)}<a class="grow" href="#/cases/${x.id}">${h(x.title)}</a>${pill("status", x.status)}</li>`).join("")}</ul>` : `<div class="empty">None yet.</div>`}</div>
     <div class="card"><h3>Intake forms</h3>${c.intakes.length ? `<ul class="list">${c.intakes.map((i) => `<li><a href="#/intakes/${i.id}">${h(lab("kind", i.kind))}</a><span class="muted small">${fmtDate(i.submitted_at)}</span></li>`).join("")}</ul>` : `<div class="empty">None.</div>`}</div></div>
   <div><div class="card"><h3>Enrollment windows</h3>${windowsHtml(facts)}</div>${flagsHtml(facts, "client")}</div></div>`;
   $("[data-show]") && ($("[data-show]").onclick = (e) => { const m = $(".mbi"); m.textContent = MEDICARE.mbiFormat(m.dataset.mbi); e.target.remove(); });
   wirePolicyEdits(view(), c.policies);
+  clientScheduleCard(id, $("#client-sched")).catch((e) => console.error(e));
   $("#ed").onclick = () => openModal({ title: "Edit record", fields: CLIENT_FIELDS, values: c, wide: true, onSave: async (v) => {
     if (v.mbi && !MEDICARE.mbiValid(v.mbi) && !confirmBox(`"${v.mbi}" doesn't look like a valid Medicare number (MBI). Save anyway?`)) throw new Error("cancelled");
     await api(`clients/${id}`, { method: "PUT", body: v }); route(); } });

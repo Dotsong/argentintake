@@ -38,6 +38,17 @@ Cases              Board: New, Contacted, Appointment set, Application submitted
                    case moves to Enrolled.
 Clients            Beneficiaries, prospects, caregivers and referral partners.
                    Medicare numbers are masked until you click "show".
+Schedule           Calendar (day / week / month), timeline, list and summaries.
+                   Drag a client from the right-hand panel onto a time to book
+                   them; drag appointments to move them, drag the bottom edge to
+                   make them longer, or drag them onto "To schedule" to unbook.
+                   Every change can be undone from the message at the bottom.
+                   Accepted intakes land on the "To schedule" list ready to book.
+                   Sales appointments show "SOA ✓", "SOA < 48 h" or "No SOA" so
+                   you can see Scope of Appointment problems before the meeting.
+                   Booking a case's appointment updates the case automatically.
+                   Schedule settings: office hours, open days, slot size,
+                   locations (Office, Phone, Video...) and default lengths.
 Book of business   Every plan your clients hold or applied for. Export to CSV.
 Compliance checks  Upcoming appointments without a Scope of Appointment 48 hours
                    ahead, calls not marked recorded or without the disclaimer,
@@ -50,7 +61,8 @@ EXAMPLE CASES
 Double-click "Load example cases.bat" to add 12 made-up clients with a case of
 every type (new to Medicare, plan change, annual review, Medicare Supplement,
 Part D, service) at every stage, with tasks, calls, appointments, Scope of
-Appointment records, plans and intakes, plus 3 new intakes in the inbox.
+Appointment records, plans and intakes, plus 3 new intakes in the inbox and
+about 28 calendar entries (meetings, calls, seminars, team huddles).
 Some examples have deliberate compliance problems (a late SOA, a missing SOA,
 an unrecorded call) so the Compliance checks page has something to show.
 Then refresh the browser. "Remove example cases.bat" deletes them again.

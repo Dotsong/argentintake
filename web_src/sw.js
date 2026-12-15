@@ -49,7 +49,8 @@ async function getDb() {
    since then, so appointments, deadlines and enrollment windows line up with the visitor's today. */
 const SHIFT = {
   clients: { date: ["dob", "part_a_date", "part_b_date", "ptc_date"], month: [], stamp: ["created_at"] },
-  cases: { date: ["follow_up"], month: ["effective_date"], local: ["appointment_at", "soa_signed_at"], stamp: ["created_at", "updated_at"] },
+  cases: { date: ["follow_up"], month: ["effective_date"], weekLocal: ["appointment_at", "soa_signed_at"], stamp: ["created_at", "updated_at"] },
+  appointments: { weekLocal: ["start", "end"], stamp: ["created_at"] },
   tasks: { date: ["due_date"], stamp: ["created_at"] },
   activities: { date: ["date"], stamp: ["created_at"] },
   intakes: { stamp: ["submitted_at"] },
@@ -69,10 +70,13 @@ async function freshDb() {
   const days = base ? Math.round((Date.now() - Date.parse(base + "T12:00:00")) / 864e5) : 0;
   if (days) {
     const s = (days > 0 ? "+" : "") + days + " days";
+    // Appointments (and the case appointment / SOA times that mirror them) move in whole weeks,
+    // so a Tuesday 10:00 meeting stays on a Tuesday inside office hours
+    const weeks = Math.round(days / 7) * 7, sw = (weeks >= 0 ? "+" : "") + weeks + " days";
     for (const [t, kinds] of Object.entries(SHIFT)) {
       for (const c of kinds.date || []) db.run(`UPDATE ${t} SET ${c}=date(${c}, ?) WHERE ${c} IS NOT NULL AND ${c}!=''`, [s]);
       for (const c of kinds.stamp || []) db.run(`UPDATE ${t} SET ${c}=datetime(${c}, ?) WHERE ${c} IS NOT NULL AND ${c}!=''`, [s]);
-      for (const c of kinds.local || []) db.run(`UPDATE ${t} SET ${c}=strftime('%Y-%m-%dT%H:%M', ${c}, ?) WHERE ${c} IS NOT NULL AND ${c}!=''`, [s]);
+      for (const c of kinds.weekLocal || []) db.run(`UPDATE ${t} SET ${c}=strftime('%Y-%m-%dT%H:%M', ${c}, ?) WHERE ${c} IS NOT NULL AND ${c}!=''`, [sw]);
       // Plan dates start on the 1st of a month: keep them on a 1st
       for (const c of kinds.month || []) db.run(`UPDATE ${t} SET ${c}=CASE WHEN substr(${c},9,2)='01' THEN date(${c}, ?, '+15 days', 'start of month') ELSE date(${c}, ?) END WHERE ${c} IS NOT NULL AND ${c}!=''`, [s, s]);
     }
@@ -119,15 +123,17 @@ const WRITABLE = {
   activities: ["case_id", "kind", "date", "summary", "direction", "duration_min", "recorded", "disclaimer_read", "outcome", "next_steps"],
   intakes: ["kind", "status", "name", "email", "phone", "summary", "data", "client_id", "case_id"],
   policies: ["client_id", "case_id", "carrier", "plan_name", "plan_type", "plan_id", "effective_date", "end_date", "status", "confirmation", "premium", "notes"],
+  appointments: ["client_id", "case_id", "title", "kind", "status", "start", "end", "duration", "room", "notes"],
 };
 const SEARCH_COLS = {
   clients: ["name", "email", "phone", "zip", "county", "mbi", "notes"], cases: ["title", "description", "goals", "agent", "election_period"],
   intakes: ["name", "email", "phone", "summary", "data"], policies: ["carrier", "plan_name", "plan_id", "confirmation", "notes"],
-  activities: ["summary", "outcome", "next_steps"],
+  activities: ["summary", "outcome", "next_steps"], appointments: ["title", "notes", "room"],
 };
 const ORDER = { clients: "name COLLATE NOCASE", cases: "updated_at DESC", tasks: "status='done', sort, id", activities: "date DESC, id DESC",
-  intakes: "submitted_at DESC", policies: "effective_date DESC, id DESC" };
-const SETTING_KEYS = ["agency_name", "agent_name", "agent_npn", "agency_phone", "agency_email", "states", "tpmo_orgs", "tpmo_plans", "carriers", "seeded"];
+  intakes: "submitted_at DESC", policies: "effective_date DESC, id DESC", appointments: "start IS NULL, start, id" };
+const SETTING_KEYS = ["agency_name", "agent_name", "agent_npn", "agency_phone", "agency_email", "states", "tpmo_orgs", "tpmo_plans", "carriers", "seeded",
+  "sched_hours", "sched_slot", "sched_days", "sched_rooms", "sched_durations"];
 const INTAKE_KINDS = ["beneficiary", "referral", "service"];
 
 function clean(table, body) {
@@ -167,6 +173,10 @@ function listRows(db, table, q) {
   if (table === "policies") {
     sql = "SELECT p.*, cl.name AS client_name FROM policies p LEFT JOIN clients cl ON cl.id=p.client_id";
     order = "p.effective_date DESC, p.id DESC";
+  }
+  if (table === "appointments") {
+    if (q.from) { where.push("start >= ?"); args.push(q.from); }
+    if (q.to) { where.push("start < ?"); args.push(q.to); }
   }
   if (where.length) sql += " WHERE " + where.join(" AND ");
   sql += ` ORDER BY ${order} LIMIT ${Math.min(parseInt(q.limit || 1000, 10) || 1000, 5000)}`;
@@ -208,6 +218,7 @@ const STARTER = {
   part_d: ["Collect drug list and pharmacy", "Compare Part D plans", "Get Scope of Appointment signed", "Submit enrollment", "Confirm plan"],
   service: ["Review the request", "Contact the carrier / Medicare if needed", "Update the client", "Close out and note the outcome"],
 };
+const FIRST_APPT = { new_to_medicare: ["consultation", 60], plan_change: ["plan_review", 45], annual_review: ["annual_review", 30], medigap: ["consultation", 60], part_d: ["plan_review", 45] };
 const CASE_LABEL = { new_to_medicare: "New to Medicare", plan_change: "Plan change", annual_review: "Annual review",
   medigap: "Medicare Supplement", part_d: "Part D", service: "Service request" };
 const NOTE_FIELDS = [["reason", "Reason"], ["referral_reason", "Reason"], ["reason_detail", "Details"], ["referral_detail", "Details"],
@@ -256,6 +267,11 @@ function convertIntake(db, iid, body) {
       soa ? String(a.soa_signed_on || it.submitted_at).replace(" ", "T").slice(0, 16) : "", soa ? a.soa_products : "",
       soa ? "Intake form (e-signature)" : "", lines.join("\n"), a.priorities || "", nowStamp(), nowStamp()]);
   STARTER[kind].forEach((t, i) => { if (!(soa && t.startsWith("Get Scope of Appointment"))) db.run("INSERT INTO tasks(case_id,title,sort) VALUES (?,?,?)", [cid, t, i]); });
+  const first = FIRST_APPT[kind];
+  if (first && !(it.kind === "referral" && !String(a.beneficiary_aware || "").startsWith("Yes")))
+    db.run("INSERT INTO appointments(client_id,case_id,kind,status,duration,room,notes,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      [clientId, cid, first[0], "waiting", first[1], { Phone: "Phone", Video: "Video", "In person": "Office" }[a.meeting_preference] || "",
+        `From intake #${iid}` + (a.preferred_dates ? ` · prefers ${a.preferred_dates}` : ""), nowStamp()]);
   db.run("UPDATE intakes SET status='accepted', client_id=?, case_id=? WHERE id=?", [clientId, cid, iid]);
   return { case_id: cid, client_id: clientId };
 }
