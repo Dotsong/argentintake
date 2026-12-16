@@ -136,22 +136,30 @@ def examples():
                              summary="Client called: cardiologist leaving his HMO network. Recorded verbal SOA.", outcome="Phone appointment booked"),
                         dict(kind="call", date=day(-5), direction="outbound", duration_min="41", recorded="yes", disclaimer_read="yes",
                              summary="Reviewed 3 plans; chose the PPO that keeps Dr. Ramos and his Eliquis on tier 3.", outcome="Application submitted")],
+            rec=dict(days=-5, needs="Keep Dr. Ramos (cardiology) in network.\nEliquis 5 mg twice daily, atorvastatin 40 mg.\nPharmacy: Walgreens on 4th St. Budget: $0 premium if possible.",
+                     current_review="Humana Gold Plus (HMO): Dr. Ramos leaves the network on the 1st. Eliquis on tier 3.",
+                     plans=[dict(carrier="Humana", plan="Gold Plus (HMO)", type="MAPD", premium="0", drug_cost="1140", moop="4900", doctors="Not in network", stars="4"),
+                            dict(carrier="Aetna", plan="Medicare Value Plan (PPO)", type="MAPD", premium="0", drug_cost="1020", moop="5900", doctors="All in network", stars="4"),
+                            dict(carrier="UnitedHealthcare", plan="AARP Medicare Advantage Choice (PPO)", type="MAPD", premium="18", drug_cost="960", moop="5400", doctors="All in network", stars="4.5")],
+                     recommended="1", reason="Keeps Dr. Ramos in network at $0 premium. UHC is about $60 a year cheaper on drugs, but its $216 yearly premium makes the total higher. Eliquis stays on tier 3 at the same pharmacy.",
+                     decision="recommended", decision_notes="Client agreed on the recorded call."),
             policies=[dict(carrier="Humana", plan_name="Gold Plus (HMO)", plan_type="MAPD", plan_id="H1036-201", effective_date=dob_age(2, 1, 1),
-                           end_date="", status="active", premium="$0"),
+                           end_date="", status="active", premium="$0", comm=[("renewal", 0, 306, 306, "paid", -300, "Humana stmt Jan")]),
                       dict(carrier="Aetna", plan_name="Medicare Value Plan (PPO)", plan_type="MAPD", plan_id="H5521-118",
-                           effective_date=first_of_next_month(), status="pending", confirmation="AET-77310492", premium="$0", case=True)],
+                           effective_date=first_of_next_month(), status="pending", confirmation="AET-77310492", premium="$0", case=True,
+                           comm=[("initial", 1 if TODAY.month == 12 else 0, 611, 0, "expected", None, "")])],
         ),
         dict(
             client=dict(name="Ruth Abernathy", kind="client", dob=dob_age(76, 9, 23), phone="(555) 744-0193", zip="33707",
                         part_b_date=dob_age(11, 10, 1), ptc_date=day(-60)),
             intake=None,
-            case=dict(kind="plan_change", status="lost", election_period="", lost_reason="Kept current plan - premium increase was smaller than expected after the review",
+            case=dict(kind="plan_change", status="lost", election_period="", completed_at=day(-37), lost_reason="Kept current plan - premium increase was smaller than expected after the review",
                       description="Premium letter worried her. Compared 4 plans; staying put saves more overall."),
             tasks=[("Confirm election period (AEP / MA-OEP / SEP) and document the reason", True, -40), ("Compare current plan with alternatives", True, -38)],
             activities=[dict(kind="meeting", date=day(-38), duration_min="35", recorded="yes", disclaimer_read="yes",
                              summary="Office meeting. Total yearly cost lower on current plan.", outcome="No change")],
             policies=[dict(carrier="Wellcare", plan_name="Value Script", plan_type="PDP", plan_id="S4802-087", effective_date=dob_age(3, 1, 1),
-                           status="active", premium="$14.20")],
+                           status="active", premium="$14.20", comm=[("renewal", 0, 50, 50, "paid", -280, "Wellcare stmt Feb")])],
         ),
         # ---------------- Annual review ----------------
         dict(
@@ -177,7 +185,8 @@ def examples():
             client=dict(name="Samuel Ortiz", kind="client", dob=dob_age(69, 11, 30), phone="(555) 412-9087", email="sam.ortiz@example.com",
                         zip="34698", part_b_date=dob_age(4, 12, 1), ptc_date=day(-70), mbi="5KT2-WE8-HN31"),
             intake=None,
-            case=dict(kind="annual_review", status="enrolled", election_period="AEP", effective_date=jan1(),
+            case=dict(kind="annual_review", status="enrolled", election_period="AEP", effective_date=jan1(), completed_at=day(-45),
+                      outcome="Moved to UHC AARP Choice Plus (PPO) for Jan 1. Breo is tier 2 ($0 vs $35). Annual review next fall.",
                       description="AEP review: his plan added a $35 copay for his inhaler. Switched to a plan with Breo on tier 2."),
             tasks=[("Review the Annual Notice of Change with the client", True, -55), ("Update drug list and doctors", True, -55),
                    ("Re-run plan comparison", True, -54), ("Document decision (keep or change)", True, -50)],
@@ -186,7 +195,14 @@ def examples():
                         dict(kind="enrollment", date=day(-50), summary="Application submitted: UnitedHealthcare AARP Choice Plus (MAPD)",
                              outcome="Approved, effective Jan 1")],
             policies=[dict(carrier="UnitedHealthcare", plan_name="AARP Medicare Advantage Choice Plus (PPO)", plan_type="MAPD",
-                           plan_id="H1045-062", effective_date=jan1(), status="active", case=True, confirmation="UHC-55120788", premium="$0")],
+                           plan_id="H1045-062", effective_date=jan1(), status="active", case=True, confirmation="UHC-55120788", premium="$0",
+                           comm=[("renewal", 1 if TODAY.month >= 10 else 0, 306, 0, "expected", None, "")])],
+            rec=dict(days=-54, needs="Breo Ellipta inhaler, lisinopril, metformin.\nWants to keep Dr. Patel (PCP). Travels to see family in Georgia.",
+                     current_review="Current plan moves Breo to tier 3 next year: $35 a month instead of $0.",
+                     plans=[dict(carrier="Humana", plan="Choice (PPO)", type="MAPD", premium="0", drug_cost="520", moop="6700", doctors="All in network", stars="3.5"),
+                            dict(carrier="UnitedHealthcare", plan="AARP Medicare Advantage Choice Plus (PPO)", type="MAPD", premium="0", drug_cost="96", moop="5900", doctors="All in network", stars="4.5")],
+                     recommended="1", reason="Breo on tier 2 saves about $420 a year, Dr. Patel is in network, and the PPO covers his visits to Georgia.",
+                     decision="recommended", decision_notes="Wife present for the meeting."),
         ),
         # ---------------- Medicare Supplement ----------------
         dict(
@@ -194,7 +210,8 @@ def examples():
                         email="pnolan@example.com", zip="33706", part_a_date=first_of_next_month(-2), part_b_date=first_of_next_month(-2),
                         ptc_date=day(-75), mbi="3QA9-UV2-MR46"),
             intake=None,
-            case=dict(kind="medigap", status="enrolled", election_period="Medigap open enrollment", effective_date=first_of_next_month(-1),
+            case=dict(kind="medigap", status="enrolled", election_period="Medigap open enrollment", effective_date=first_of_next_month(-1), completed_at=day(-30),
+                      outcome="Plan G (Mutual of Omaha) and Cigna Extra Rx, both active. 60-day check-in booked.",
                       soa_signed_at=at(-60, 9), soa_products=SOA_GAP, soa_method="Paper", appointment_at=at(-56, 13), appointment_type="in_person",
                       description="Travels a lot, wants any-doctor freedom. Plan G in her open enrollment (no health questions) plus a PDP."),
             tasks=[("Check Medigap open enrollment or guaranteed-issue rights", True, -58), ("Quote plans (e.g. G, N, High-deductible G)", True, -57),
@@ -202,9 +219,17 @@ def examples():
             activities=[dict(kind="meeting", date=day(-56), duration_min="45", recorded="yes", disclaimer_read="yes",
                              summary="Compared Plan G and Plan N; chose G.", outcome="Applications submitted for Plan G and a PDP")],
             policies=[dict(carrier="Mutual of Omaha", plan_name="Medicare Supplement Plan G", plan_type="Medigap", effective_date=first_of_next_month(-1),
-                           status="active", confirmation="MOO-2281934", premium="$148.60", case=True),
+                           status="active", confirmation="MOO-2281934", premium="$148.60", case=True,
+                           comm=[("initial", 0, 356.64, 356.64, "paid", -12, "MOO stmt")]),
                       dict(carrier="Cigna", plan_name="Extra Rx", plan_type="PDP", plan_id="S5617-210", effective_date=first_of_next_month(-1),
-                           status="active", premium="$9.80", case=True)],
+                           status="active", premium="$9.80", case=True, comm=[("initial", 0, 100, 60, "partial", -10, "Cigna stmt")])],
+            rec=dict(days=-56, needs="Travels 3 months a year; wants any doctor that takes Medicare, no networks.\nFew prescriptions: levothyroxine.",
+                     current_review="New to Medicare; employer plan ended. In her Medigap open enrollment, no health questions.",
+                     plans=[dict(carrier="Mutual of Omaha", plan="Medigap Plan G", type="Medigap", premium="148.60", drug_cost="0", moop="", doctors="Any Medicare doctor", stars=""),
+                            dict(carrier="Mutual of Omaha", plan="Medigap Plan N", type="Medigap", premium="112.40", drug_cost="0", moop="", doctors="Any Medicare doctor", stars=""),
+                            dict(carrier="Humana", plan="Choice (PPO)", type="MAPD", premium="0", drug_cost="60", moop="6700", doctors="Some in network", stars="3.5")],
+                     recommended="0", reason="Travel and any-doctor freedom matter most. Plan G has the most predictable costs; Plan N saves $434 a year but has copays and excess charges. Paired with Cigna Extra Rx for levothyroxine.",
+                     decision="recommended"),
         ),
         dict(
             client=dict(name="Martin Kessler", kind="client", dob=dob_age(73, 5, 17), phone="(555) 905-3377", email="m.kessler@example.com",
@@ -222,7 +247,7 @@ def examples():
             activities=[dict(kind="call", date=day(-15), direction="outbound", duration_min="9", recorded="no", disclaimer_read="yes",
                              summary="Returned his call; explained Plan F is portable.", next_steps="Video meeting for the drug plan")],
             policies=[dict(carrier="Anthem", plan_name="Medicare Supplement Plan F", plan_type="Medigap", effective_date=dob_age(8, 6, 1),
-                           status="active", premium="$212.00")],
+                           status="active", premium="$212.00", comm=[("renewal", 0, 254.40, 180, "partial", -40, "Anthem stmt")])],
         ),
         # ---------------- Part D ----------------
         dict(
@@ -237,7 +262,13 @@ def examples():
             activities=[dict(kind="call", date=day(-2), direction="outbound", duration_min="27", recorded="yes", disclaimer_read="yes",
                              summary="Enrollment call with a Mandarin interpreter.", outcome="Enrolled in benchmark PDP")],
             policies=[dict(carrier="Wellcare", plan_name="Value Script", plan_type="PDP", plan_id="S4802-087", effective_date=first_of_next_month(),
-                           status="pending", confirmation="WC-9003127", premium="$0 (Extra Help)", case=True)],
+                           status="pending", confirmation="WC-9003127", premium="$0 (Extra Help)", case=True,
+                           comm=[("initial", 1 if TODAY.month == 12 else 0, 100, 0, "expected", None, "")])],
+            rec=dict(days=-2, needs="Atorvastatin, amlodipine, metformin. Pharmacy: CVS on 22nd Ave. Mandarin interpreter.",
+                     current_review="Current PDP premium is $38/mo, above the Extra Help benchmark.",
+                     plans=[dict(carrier="Wellcare", plan="Value Script", type="PDP", premium="0", drug_cost="54", moop="", doctors="", stars="3.5"),
+                            dict(carrier="Humana", plan="Basic Rx", type="PDP", premium="0", drug_cost="66", moop="", doctors="", stars="3.5")],
+                     recommended="0", reason="$0 premium with Extra Help, lowest yearly drug cost, and CVS is a preferred pharmacy.", decision="recommended"),
         ),
         dict(
             client=dict(name="Joseph Wright", kind="prospect", dob=dob_age(70, 12, 3), phone="(555) 377-1406", zip="33709",
@@ -275,6 +306,22 @@ def examples():
                    ("Close out and note the outcome", False, 14)],
             activities=[],
             policies=[dict(carrier="Humana", plan_name="Choice (PPO)", plan_type="MAPD", plan_id="H5216-061", effective_date=dob_age(3, 1, 1),
+                           status="active", premium="$29", comm=[("renewal", 0, 306, 306, "paid", -290, "Humana stmt Feb")])],
+        ),
+        dict(
+            client=dict(name="Lorraine Dubois", kind="client", dob=dob_age(72, 10, 6), phone="(555) 468-2093", zip="33705",
+                        part_b_date=dob_age(7, 10, 1), ptc_date=day(-150), mbi="6HD3-RT8-YK52"),
+            intake=None,
+            case=dict(kind="service", status="closed", priority="normal", completed_at=day(-40),
+                      description="Her new HMO didn't include the dialysis center she uses. Help her return to her previous plan.",
+                      outcome="Back on Humana Choice (PPO) with a special enrollment period (plan network error). Dialysis center confirmed in network."),
+            tasks=[("Review the request", True, -48), ("Contact the carrier / Medicare if needed", True, -46), ("Update the client", True, -42),
+                   ("Close out and note the outcome", True, -40)],
+            activities=[dict(kind="call", date=day(-46), direction="outbound", duration_min="32", recorded="yes", disclaimer_read="yes",
+                             summary="Called 1-800-MEDICARE with the client: SEP granted for the network error.", outcome="Re-enrolled in Humana Choice (PPO)")],
+            policies=[dict(carrier="Devoted Health", plan_name="Core (HMO)", plan_type="MAPD", plan_id="H1290-003", effective_date=day(-100),
+                           end_date=day(-45), status="terminated", premium="$0", comm=[("initial", 0, 611, 611, "paid", -70, "Devoted stmt")]),
+                      dict(carrier="Humana", plan_name="Choice (PPO)", plan_type="MAPD", plan_id="H5216-061", effective_date=day(-44),
                            status="active", premium="$29")],
         ),
     ]
@@ -343,7 +390,8 @@ def add(con):
         if before:
             k["soa_signed_at"] = (dt.datetime.strptime(k["appointment_at"], "%Y-%m-%dT%H:%M") - dt.timedelta(hours=before)).strftime("%Y-%m-%dT%H:%M")
         cols = list(k)
-        created = stamp(min(-1, (ex["intake"] or {}).get("days", -20)))
+        # opened before its first task was due (closed cases started weeks ago)
+        created = stamp(min(-1, (ex["intake"] or {}).get("days", -20), *[due - 2 for _, _, due in ex["tasks"]]))
         case_id = con.execute(f"INSERT INTO cases({','.join(cols)}, created_at, updated_at) VALUES ({','.join('?' * len(cols))}, ?, ?)",
                               [k[x] for x in cols] + [created, stamp(-1)]).lastrowid
         n_cases += 1
@@ -365,9 +413,21 @@ def add(con):
             con.execute(f"INSERT INTO activities({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [a[x] for x in cols])
         for p in ex.get("policies", []):
             from_case = p.pop("case", False)          # the plan this case applied for (vs. one they already had)
+            comm = p.pop("comm", [])
             p = dict(p, client_id=cid, case_id=case_id if from_case else None, notes=TAG)
             cols = list(p)
-            con.execute(f"INSERT INTO policies({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [p[x] for x in cols])
+            pid = con.execute(f"INSERT INTO policies({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [p[x] for x in cols]).lastrowid
+            # (kind, plan year offset, expected $, received $, status, received days ago, statement) - illustrative amounts only
+            for kind, yoff, exp, rec_, st, rdays, stmt in comm:
+                con.execute("INSERT INTO commissions(policy_id,client_id,carrier,plan_type,kind,year,expected_cents,received_cents,received_date,status,statement,agent,notes) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (pid, cid, p["carrier"], p["plan_type"], kind, TODAY.year + yoff, round(exp * 100), round(rec_ * 100),
+                             day(rdays) if rdays is not None else "", st, stmt, "Jordan Lee", TAG))
+        rec = ex.get("rec")
+        if rec:
+            con.execute("INSERT INTO recommendations(case_id,date,agent,needs,current_review,plans,recommended,reason,decision,decision_notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (case_id, day(rec["days"]), "Jordan Lee", rec["needs"], rec.get("current_review", ""), json.dumps(rec["plans"]),
+                         rec["recommended"], rec["reason"], rec.get("decision", ""), rec.get("decision_notes", "")))
         it = ex.get("intake")
         if it:
             ans = dict(name=it.get("name", c["name"]), phone=c.get("phone", ""), email=c.get("email", ""), dob=c.get("dob", ""),
@@ -391,7 +451,7 @@ def add(con):
                      (ans.get("reason_detail") or ans.get("referral_detail") or ans.get("request_detail") or "")[:300],
                      json.dumps(ans), stamp(it["days"], 11)))
     n_appts = con.execute("SELECT COUNT(*) FROM appointments").fetchone()[0]
-    print(f"Added {n_cases} example cases (all 6 case types), {len(INBOX)} new intakes in the inbox and the appointments that go with them ({n_appts} on the calendar).")
+    print(f"Added {n_cases} example cases (all 6 case types, open and closed), {len(INBOX)} new intakes in the inbox and the appointments that go with them ({n_appts} on the calendar).")
 
 
 def remove(con):
@@ -403,6 +463,7 @@ def remove(con):
         con.execute(f"DELETE FROM intakes WHERE client_id IN ({q})", ids)
         con.execute(f"DELETE FROM clients WHERE id IN ({q})", ids)   # plans and appointments are removed with the client
     con.execute("DELETE FROM appointments WHERE client_id IS NULL AND notes LIKE ?", (f"%{TAG}%",))
+    con.execute("DELETE FROM commissions WHERE notes LIKE ?", (f"%{TAG}%",))
     names = [i["name"] for i in INBOX]
     inbox = con.execute(f"DELETE FROM intakes WHERE status='new' AND data LIKE ? AND name IN ({','.join('?' * len(names))})",
                         ['%"sample": "yes"%'] + names).rowcount

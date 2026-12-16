@@ -20,7 +20,7 @@ const APPT_TYPES = {
 const APPT_STATUS = { waiting: "To schedule", scheduled: "Scheduled", confirmed: "Confirmed", checked_in: "Arrived / started", completed: "Completed", no_show: "No-show", cancelled: "Cancelled" };
 // Which appointment a new booking is, from the case type
 const KIND_FOR_CASE = { new_to_medicare: "consultation", plan_change: "plan_review", annual_review: "annual_review", medigap: "consultation", part_d: "plan_review", service: "service" };
-const OPEN_CASE = (c) => !["enrolled", "lost"].includes(c.status);
+const OPEN_CASE = (c) => !["enrolled", "closed", "lost"].includes(c.status);
 const safeJson = (s, d) => { try { return JSON.parse(s || ""); } catch (e) { return d; } };
 const csvCell = (v) => { v = String(v ?? ""); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
 function downloadCsv(name, rows) {
@@ -227,7 +227,8 @@ async function handleDrop(p, t) {
   let body;
   if (t.kind === "waiting") { if (a.status === "waiting") return; body = { status: "waiting", start: "", end: "" }; }
   else if (t.kind === "mday") {
-    if (!a.start) return apptEditor({ ...a, date: t.date });
+    // a To schedule item dropped on a day: open the editor ready to book it (scheduled, first free time)
+    if (!a.start) return apptEditor({ ...a, status: "scheduled", date: t.date, fromWaiting: true });
     const start = `${t.date}T${a.start.slice(11, 16)}`;
     body = { start, end: addMinDT(start, a.duration || 60) };
   } else {
@@ -536,8 +537,10 @@ function apptDetails(a) {
   $("#ap-edit", bg).onclick = () => { close(); apptEditor(a); };
   if ($("#ap-wait", bg)) $("#ap-wait", bg).onclick = async () => { close(); await handleDrop({ type: "appt", appt: a }, { kind: "waiting" }); };
   $("#ap-del", bg).onclick = async () => { if (!confirmBox("Delete this appointment? (Cancel keeps a record; delete doesn't.)")) return; await api(`appointments/${a.id}`, { method: "DELETE" }); await syncCaseAppt(a.case_id); close(); route(); };
-  if ($("#ap-log", bg)) $("#ap-log", bg).onclick = () => {
-    close();
+  if ($("#ap-log", bg)) $("#ap-log", bg).onclick = () => { close(); apptDetails.logFor(a); };
+}
+apptDetails.logFor = (a) => {
+  {
     const call = apptMode(a) === "phone";
     openModal({ title: `Log ${call ? "call" : "meeting"}`, values: { date: (a.start || today()).slice(0, 10), duration_min: String(a.duration || ""), direction: "outbound", recorded: "", disclaimer_read: "" },
       fields: [{ k: "date", label: "Date", type: "date" }, { k: "duration_min", label: "Minutes", type: "number" },
@@ -583,7 +586,7 @@ async function apptEditor(v0 = {}) {
       await syncCaseAppt(body.case_id);
       if (editing && v0.case_id && String(v0.case_id) !== String(body.case_id)) await syncCaseAppt(v0.case_id);
       toast(editing ? "Appointment saved" : "Appointment booked");
-      if (start && !editing) SCH.date = v.date;
+      if (start && (!editing || v0.fromWaiting)) SCH.date = v.date;
       route();
     } });
   const f = m.form;
@@ -615,7 +618,7 @@ async function apptEditor(v0 = {}) {
   ["date", "time", "duration", "status"].forEach((k) => f[k].addEventListener("change", check));
   if (f.room) f.room.addEventListener("change", check);
   // a client dropped on a month day: suggest the first free slot
-  if (!time0 && v0.date && !editing) {
+  if (!time0 && v0.date && (!editing || v0.fromWaiting)) {
     const dayAppts = (SCH.data?.appts || []).filter((a) => a.start?.startsWith(v0.date) && !["cancelled", "no_show"].includes(a.status));
     const need = +f.duration.value;
     for (let mm = S.open; mm + need <= S.close; mm += S.slot) {
@@ -837,3 +840,70 @@ async function caseScheduleCard(c, el) {
   });
   document.addEventListener("pointermove", (e) => { if (tip && tip.classList.contains("show")) tip.style.transform = `translate(${Math.min(e.clientX + 14, innerWidth - 270)}px, ${e.clientY + 14}px)`; });
 })();
+
+/* ---------------- today's clients: the day's appointments with what you need for each (from MeridianDesk's "Today's patients") ---------------- */
+const TODAYV = { date: null };
+async function todayClientsView(dateArg) {
+  const T = today();
+  const date = TODAYV.date = dateArg && /^\d{4}-\d{2}-\d{2}$/.test(dateArg) ? dateArg : T;
+  const [list, clients, cases, settings] = await Promise.all([api(`appointments?from=${date}&to=${addDaysISO(date, 1)}&limit=1000`), api("clients?limit=5000"),
+    api("cases?limit=5000"), api("settings")]);
+  SCH.S = SCH.S || schedSettings(settings);
+  const cBy = Object.fromEntries(clients.map((c) => [c.id, c])), caseBy = Object.fromEntries(cases.map((c) => [c.id, c]));
+  const openCase = (cid) => cases.filter((c) => c.client_id === cid && OPEN_CASE(c)).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""))[0];
+  const appts = list.filter((a) => a.start && !["cancelled", "waiting"].includes(a.status)).sort((a, b) => a.start.localeCompare(b.start));
+  // compliance flags from each client's intake forms and record (permission to contact, POA, dementia, interpreter...)
+  const flagsBy = {};
+  await Promise.all([...new Set(appts.filter((a) => a.client_id).map((a) => a.client_id))].map(async (cid) => {
+    const its = await api(`intakes?client_id=${cid}`).catch(() => []);
+    const c = cBy[cid] || {};
+    const ans = Object.assign({}, ...its.map((it) => safeJson(it.data, {})));
+    const facts = { ...ans, dob: c.dob || ans.dob, medicaid: c.medicaid || ans.medicaid, mbi: c.mbi || ans.mbi, authorized_rep: c.authorized_rep || ans.authorized_rep,
+      language: c.language || ans.language, contact_basis: ans.contact_basis || (c.ptc_date ? "ptc" : ""), soa_signature: "on case" };
+    const kind = its[0]?.kind === "referral" && !c.ptc_date ? "referral" : "beneficiary";
+    flagsBy[cid] = MEDICARE.flags(facts, { kind }).filter((f) => f.level === "warn" || /Authorized representative|Preferred language|ESRD|Medicaid|Extra Help/.test(f.text))
+      .map((f) => f.text.split(/[.:]/)[0]);
+  }));
+  const now = nowDT(), isToday = date === T;
+  const nextId = isToday ? (appts.find((a) => apptEnd(a) > now && !["completed", "no_show", "checked_in"].includes(a.status)) || {}).id : null;
+  const done = appts.filter((a) => a.status === "completed").length, inMeeting = appts.filter((a) => a.status === "checked_in").length;
+  const card = (a) => {
+    const c = a.client_id ? cBy[a.client_id] || { name: "Deleted client" } : null;
+    const cs = (a.case_id && caseBy[a.case_id]) || (a.client_id && openCase(a.client_id)), flags = (a.client_id && flagsBy[a.client_id]) || [];
+    const soa = apptSoa(a, caseBy);
+    const act = [];
+    if (["scheduled", "confirmed"].includes(a.status)) act.push(`<button class="btn sm primary" data-tp-st="checked_in" data-id="${a.id}">Start</button>`);
+    if (a.status === "checked_in") act.push(`<button class="btn sm primary" data-tp-st="completed" data-id="${a.id}">✓ Complete</button>`);
+    if (cs) {
+      act.push(`<a class="btn sm jade" href="#/cases/${cs.id}">Open case</a>`);
+      act.push(`<button class="btn sm" data-tp-log="${a.id}">+ Log ${apptMode(a) === "phone" ? "call" : "meeting"}</button>`);
+      if (can.licensed() && APPT_TYPES[a.kind]?.sales) act.push(`<a class="btn sm" href="#/cases/${cs.id}/recommend">Recommendation</a>`);
+      if (soa && soa.status !== "ok") act.push(`<a class="btn sm" href="#/cases/${cs.id}">Record SOA</a>`);
+    } else if (c) act.push(`<button class="btn sm" data-tp-new="${a.client_id}">Start a case</button>`);
+    if (c) act.push(`<a class="btn sm ghost" href="#/clients/${a.client_id}">Client record</a>`);
+    return `<div class="card tp-card st-${a.status} ${a.id === nextId ? "tp-next" : ""}">
+      <div class="tp-time"><b>${fmtT(a.start)}</b><span>${fmtT(apptEnd(a))}</span>${a.id === nextId ? `<em>Next</em>` : ""}</div>
+      <div class="tp-body">
+        <div class="row">${c ? `<a class="tp-name" href="#/clients/${a.client_id}">${h(c.name)}</a>` : `<span class="tp-name">${h(a.title || typeLabel(a.kind))}</span>`}${stPill(a.status)}${soaTag(soa)}<span class="small muted"><span class="kdot k-${a.kind}"></span> ${h(typeLabel(a.kind))} · ${fmtDur(a.duration || 60)}${a.room ? ` · ${h(a.room)}` : ""}</span></div>
+        ${c ? `<div class="tp-case">${cs ? `<a href="#/cases/${cs.id}"><b>${h(cs.title)}</b></a> ${pill("status", cs.status)}${cs.election_period ? ` <span class="pill">${h(cs.election_period)}</span>` : ""} <span class="small muted">${cs.last_activity ? `Last contact ${fmtDate(cs.last_activity)}` : "No calls logged yet"}</span>` : `<span class="muted">No open case for this client.</span>`}${c.phone ? ` <span class="small muted">· ${h(c.phone)}</span>` : ""}</div>` : ""}
+        ${flags.length ? `<div class="tp-flags">${flags.map((f) => `<span class="pill urgent">⚠ ${h(f)}</span>`).join("")}</div>` : ""}
+        ${a.notes ? `<div class="small muted">${h(a.notes)}</div>` : ""}
+        <div class="row tp-act no-print">${act.join("")}</div>
+      </div></div>`;
+  };
+  const people = appts.filter((a) => a.client_id).length;
+  view().innerHTML = `<div class="page-head"><div><h1>Today's clients</h1><p>${fmtDay(date, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}${isToday ? "" : ` · <a href="#/today/${T}">Back to today</a>`}</p></div>
+    <div class="row no-print"><button class="btn sm ghost" id="tp-prev" aria-label="Previous day">‹</button><button class="btn sm" id="tp-today">Today</button><button class="btn sm ghost" id="tp-next" aria-label="Next day">›</button><a class="btn" href="#/schedule/calendar">Schedule</a></div></div>
+    ${appts.length ? `<p class="small muted">${people} client appointment${people === 1 ? "" : "s"}${appts.length > people ? ` and ${appts.length - people} other event${appts.length - people === 1 ? "" : "s"}` : ""}${done ? ` · ${done} done` : ""}${inMeeting ? ` · ${inMeeting} in progress` : ""}</p>
+      <div class="tp-list">${appts.map(card).join("")}</div>` : `<div class="card"><div class="empty">Nothing booked ${isToday ? "today" : "on this day"}.</div></div>`}`;
+  const go = (d) => { location.hash = `#/today/${d}`; };
+  $("#tp-prev").onclick = () => go(addDaysISO(date, -1));
+  $("#tp-next").onclick = () => go(addDaysISO(date, 1));
+  $("#tp-today").onclick = () => go(T);
+  $$("[data-tp-st]").forEach((b) => b.onclick = async () => { const a = list.find((x) => x.id === +b.dataset.id); await setStatus({ ...a, name: a.client_id ? cBy[a.client_id]?.name : a.title }, b.dataset.tpSt); await syncCaseAppt(a.case_id); route(); });
+  $$("[data-tp-log]").forEach((b) => b.onclick = () => {
+    const a = list.find((x) => x.id === +b.dataset.tpLog), cs = (a.case_id && caseBy[a.case_id]) || openCase(a.client_id);
+    apptDetails.logFor({ ...a, case_id: cs.id });
+  });
+  $$("[data-tp-new]").forEach((b) => b.onclick = () => { const c = cBy[+b.dataset.tpNew]; newCase({ client_id: String(c.id), title: `${c.name} - `, kind: c.part_b_date ? "plan_change" : "new_to_medicare" }); });
+}

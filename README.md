@@ -1,7 +1,7 @@
 # Argent Intake
 
 Local-first client intake and case management for a Medicare insurance agency.
-Runs entirely on your own Windows computer, with no cloud and no accounts. Built
+Runs entirely on your own Windows computer, with no cloud. Built
 on the same architecture as [MeridianDesk](https://github.com/Dotsong/meridian-).
 
 **Features**
@@ -19,6 +19,30 @@ on the same architecture as [MeridianDesk](https://github.com/Dotsong/meridian-)
 - **Cases**: a pipeline board (New → Contacted → Appointment set → Application
   submitted → Enrolled, or Closed / lost) with tasks, an activity log for calls,
   meetings, emails and notes, and an appointment with its Scope of Appointment status.
+  **Close case** records the result (enrolled, resolved / no change, or lost), the date
+  and an outcome note, and can cancel the case's upcoming appointments. **Reopen** puts
+  it back in the pipeline.
+- **Needs analysis & recommendation** (licensed agents only): the client's needs
+  (pre-filled from the intake), a review of current coverage, a side-by-side table of
+  the plans compared (premium, yearly drug cost, estimated yearly cost, MOOP, doctors,
+  stars), the plan recommended and why, and the client's decision. Compliance checks
+  list applications with no recommendation on file.
+- **Commissions**: expected and received payments per plan and plan year, filled in
+  automatically from your commission rates when you record an application (flat
+  amounts for MA / PDP / SNPs, a percentage of premium for Medigap and ancillary).
+  Shows outstanding and short payments, possible chargebacks (plans that ended within
+  3 months) and active plans with no commission recorded. CSV export.
+- **Today's clients**: the day's appointments with each client's case, Scope of
+  Appointment status, compliance flags (permission to contact, POA, interpreter,
+  dementia...) and one-click Start, Complete, Log call and Open case.
+- **Logins, roles and activity log** (optional, from Settings): each person gets a PIN;
+  roles are Owner / principal, Licensed agent and Assistant (unlicensed). Assistants
+  can schedule, take intakes and log service work, but can't see recommendations or
+  commissions or record applications. The screen locks after a few idle minutes; five
+  wrong PINs lock the name for a while. The activity log records sign-ins, every
+  change and every time a client record is opened.
+- **Encrypted backups**: download the whole database locked with a password
+  (AES-256-GCM, `.aibackup`), and restore it on this or another computer.
 - **Medicare rules engine** (`static/medicare.js`):
   - Enrollment windows for each client: IEP (including the born-on-the-1st rule
     and Part B start dates), GEP, Medigap open enrollment, AEP, MA-OEP, and special
@@ -31,7 +55,8 @@ on the same architecture as [MeridianDesk](https://github.com/Dotsong/meridian-)
 - **Schedule** (the same system as MeridianDesk): day, week and month calendar, a timeline,
   a list and day, month and 3-month summaries. Drag clients from the side panel onto the
   calendar, drag appointments between times and days, resize them, or drag them back onto
-  the **To schedule** list, where newly accepted cases wait to be booked. Each booking can
+  the **To schedule** list, where newly accepted cases wait to be booked (drop one on a day in
+  the month view to book it at the first free time). Each booking can
   be undone. Sales appointments show their **Scope of Appointment** status (✓, under
   48 hours, or missing), and a case's appointment field follows the calendar.
   Appointment types: consultation, plan review, enrollment, annual review, follow-up call,
@@ -40,7 +65,7 @@ on the same architecture as [MeridianDesk](https://github.com/Dotsong/meridian-)
 - **Book of business**: every plan your clients hold or applied for, with CSV export.
 - **Compliance checks**: missing or late SOAs, unrecorded calls or calls without the
   TPMO disclaimer, prospects without permission to contact, applications with no
-  election period, and invalid MBIs.
+  election period or no recorded recommendation, and invalid MBIs.
 - **Dashboard**: enrollment-season banner, pipeline, intakes per week, upcoming
   appointments with SOA status, clients turning 65, tasks due and pending applications.
 - Light and dark themes, daily automatic backups and a JSON export.
@@ -91,11 +116,17 @@ there are no logins, and the data lives in the visitor's browser.
 | Safety check (pregnancy, blood thinners) | Compliance flags and enrollment windows (`medicare.js`) |
 | Kanban board, tasks, timeline, dashboard, search, themes, backups | Same, with the pipeline stages above |
 | Schedule: calendar, timeline, list, drag-and-drop panel, waiting list, summaries (`schedule.js`) | Same, with Medicare appointment types, a "To schedule" list, SOA status on every sales appointment, and case sync |
+| Logins, roles, auto-lock, activity log, encrypted backups (`security.js`) | Same, with Owner / Licensed agent / Assistant roles |
+| Complete / reopen a case | Close case: enrolled, resolved or lost, with an outcome note |
+| SOAP notes | Needs analysis & plan recommendation |
+| Superbills | Commissions |
+| Today's patients | Today's clients |
 
 ## Example cases
 
-`python tools/example_cases.py` (or `Load example cases.bat`) adds 12 fictional
-clients with a case of every type at every stage, plus 3 inbox intakes. Dates are
+`python tools/example_cases.py` (or `Load example cases.bat`) adds 13 fictional
+clients with a case of every type at every stage (including closed ones),
+recommendations, commissions, appointments and 3 inbox intakes. Dates are
 relative to today. `--remove` (or `Remove example cases.bat`) deletes them.
 
 ## Test files

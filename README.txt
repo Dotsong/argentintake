@@ -18,6 +18,10 @@ FIRST-TIME SETUP (about 3 minutes)
 ------------------------------------------------------------
 WHAT'S INSIDE
 ------------------------------------------------------------
+Today's clients    Today's appointments, each with the client's case, Scope of
+                   Appointment status and anything to watch for (permission to
+                   contact, POA, interpreter, dementia). Start / Complete, log the
+                   call and open the case from here. Arrows move day by day.
 Dashboard          Which enrollment season is open (AEP / MA-OEP) and for how long,
                    new intakes, open cases, appointments this week (with any Scope
                    of Appointment problems), clients turning 65, pending
@@ -36,6 +40,12 @@ Cases              Board: New, Contacted, Appointment set, Application submitted
                    business, logs it and moves the case to Application submitted.
                    When the carrier approves it, edit the plan to Active and the
                    case moves to Enrolled.
+                   "Close case" records the result (enrolled, resolved / no
+                   change, or lost), the date and an outcome note, and can
+                   cancel upcoming appointments. "Reopen" brings it back.
+                   Recommendation tab (licensed agents): the client's needs, the
+                   plans you compared with estimated yearly cost, what you
+                   recommended and why, and the client's decision.
 Clients            Beneficiaries, prospects, caregivers and referral partners.
                    Medicare numbers are masked until you click "show".
 Schedule           Calendar (day / week / month), timeline, list and summaries.
@@ -50,18 +60,32 @@ Schedule           Calendar (day / week / month), timeline, list and summaries.
                    Schedule settings: office hours, open days, slot size,
                    locations (Office, Phone, Video...) and default lengths.
 Book of business   Every plan your clients hold or applied for. Export to CSV.
+Commissions        What each plan should pay and what carriers paid, by plan year.
+                   Set your rates once (Commission rates) and recording an
+                   application adds the expected amount. Shows what's
+                   outstanding, possible chargebacks (plans that ended within 3
+                   months) and active plans with nothing recorded. CSV export.
 Compliance checks  Upcoming appointments without a Scope of Appointment 48 hours
                    ahead, calls not marked recorded or without the disclaimer,
                    prospects without permission to contact, applications without
-                   an election period, and Medicare numbers in the wrong format.
+                   an election period or without a recorded recommendation, and
+                   Medicare numbers in the wrong format.
+Settings           Agency details, schedule settings, logins and backups.
+                   Logins (optional): turn them on to give each person a PIN and
+                   a role (Owner, Licensed agent, Assistant). Assistants can't
+                   see recommendations or commissions or record applications.
+                   The screen locks after the idle time you choose. The owner can
+                   open the Activity log: sign-ins, changes and every time a
+                   client record was opened.
 
 ------------------------------------------------------------
 EXAMPLE CASES
 ------------------------------------------------------------
-Double-click "Load example cases.bat" to add 12 made-up clients with a case of
+Double-click "Load example cases.bat" to add 13 made-up clients with a case of
 every type (new to Medicare, plan change, annual review, Medicare Supplement,
-Part D, service) at every stage, with tasks, calls, appointments, Scope of
-Appointment records, plans and intakes, plus 3 new intakes in the inbox and
+Part D, service) at every stage, including closed ones, with tasks, calls,
+appointments, Scope of Appointment records, plans, recommendations, commissions
+and intakes, plus 3 new intakes in the inbox and
 about 28 calendar entries (meetings, calls, seminars, team huddles).
 Some examples have deliberate compliance problems (a late SOA, a missing SOA,
 an unrecorded call) so the Compliance checks page has something to show.
@@ -125,5 +149,9 @@ BACKUPS AND PRIVACY
 ------------------------------------------------------------
 A backup is made automatically the first time you start the app each day
 (data\backups, last 30 kept). Settings -> "Back up now" or "Export everything".
+Settings -> "Download encrypted backup" saves everything in one file locked
+with a password you choose (AES-256). Keep it on a USB drive or in cloud
+storage; "Restore from backup" brings it back on this or a new computer.
+If you lose the password, nobody can open that backup.
 Client data includes Medicare numbers and health information: turn on
-BitLocker, use a Windows password, and keep backups encrypted.
+BitLocker, use a Windows password, turn on logins, and keep backups encrypted.

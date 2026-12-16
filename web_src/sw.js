@@ -49,12 +49,14 @@ async function getDb() {
    since then, so appointments, deadlines and enrollment windows line up with the visitor's today. */
 const SHIFT = {
   clients: { date: ["dob", "part_a_date", "part_b_date", "ptc_date"], month: [], stamp: ["created_at"] },
-  cases: { date: ["follow_up"], month: ["effective_date"], weekLocal: ["appointment_at", "soa_signed_at"], stamp: ["created_at", "updated_at"] },
+  cases: { date: ["follow_up", "completed_at"], month: ["effective_date"], weekLocal: ["appointment_at", "soa_signed_at"], stamp: ["created_at", "updated_at"] },
   appointments: { weekLocal: ["start", "end"], stamp: ["created_at"] },
   tasks: { date: ["due_date"], stamp: ["created_at"] },
   activities: { date: ["date"], stamp: ["created_at"] },
   intakes: { stamp: ["submitted_at"] },
   policies: { month: ["effective_date", "end_date"], stamp: ["created_at"] },
+  recommendations: { date: ["date"], stamp: ["created_at"] },
+  commissions: { date: ["received_date"], stamp: ["created_at"] },
 };
 const isoDay = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 function shiftValue(v, days) {
@@ -80,6 +82,9 @@ async function freshDb() {
       // Plan dates start on the 1st of a month: keep them on a 1st
       for (const c of kinds.month || []) db.run(`UPDATE ${t} SET ${c}=CASE WHEN substr(${c},9,2)='01' THEN date(${c}, ?, '+15 days', 'start of month') ELSE date(${c}, ?) END WHERE ${c} IS NOT NULL AND ${c}!=''`, [s, s]);
     }
+    // commission plan years follow the calendar year
+    const dy = new Date().getFullYear() - +base.slice(0, 4);
+    if (dy) db.run("UPDATE commissions SET year=year+? WHERE year IS NOT NULL", [dy]);
     // Dates inside the intake answers (birth dates, coverage end dates, move dates, SOA dates)
     for (const r of all(db, "SELECT id, data FROM intakes")) {
       let a; try { a = JSON.parse(r.data || "{}"); } catch (e) { continue; }
@@ -118,22 +123,27 @@ const WRITABLE = {
   clients: ["name", "kind", "email", "phone", "dob", "address", "zip", "county", "mbi", "part_a_date", "part_b_date", "medicaid", "language",
     "preferred_contact", "authorized_rep", "ptc_date", "notes"],
   cases: ["title", "kind", "status", "priority", "client_id", "agent", "appointment_at", "appointment_type", "soa_signed_at", "soa_products",
-    "soa_method", "election_period", "effective_date", "follow_up", "description", "goals", "lost_reason"],
+    "soa_method", "election_period", "effective_date", "follow_up", "description", "goals", "lost_reason", "completed_at", "outcome"],
   tasks: ["case_id", "title", "status", "assignee", "due_date", "sort"],
   activities: ["case_id", "kind", "date", "summary", "direction", "duration_min", "recorded", "disclaimer_read", "outcome", "next_steps"],
   intakes: ["kind", "status", "name", "email", "phone", "summary", "data", "client_id", "case_id"],
   policies: ["client_id", "case_id", "carrier", "plan_name", "plan_type", "plan_id", "effective_date", "end_date", "status", "confirmation", "premium", "notes"],
   appointments: ["client_id", "case_id", "title", "kind", "status", "start", "end", "duration", "room", "notes"],
+  recommendations: ["case_id", "date", "agent", "needs", "current_review", "plans", "recommended", "reason", "decision", "decision_notes"],
+  commissions: ["policy_id", "client_id", "carrier", "plan_type", "kind", "year", "expected_cents", "received_cents", "received_date", "status",
+    "statement", "agent", "notes"],
 };
 const SEARCH_COLS = {
   clients: ["name", "email", "phone", "zip", "county", "mbi", "notes"], cases: ["title", "description", "goals", "agent", "election_period"],
   intakes: ["name", "email", "phone", "summary", "data"], policies: ["carrier", "plan_name", "plan_id", "confirmation", "notes"],
   activities: ["summary", "outcome", "next_steps"], appointments: ["title", "notes", "room"],
+  recommendations: ["needs", "reason", "plans", "decision_notes"], commissions: ["carrier", "statement", "notes"],
 };
 const ORDER = { clients: "name COLLATE NOCASE", cases: "updated_at DESC", tasks: "status='done', sort, id", activities: "date DESC, id DESC",
-  intakes: "submitted_at DESC", policies: "effective_date DESC, id DESC", appointments: "start IS NULL, start, id" };
+  intakes: "submitted_at DESC", policies: "effective_date DESC, id DESC", appointments: "start IS NULL, start, id",
+  recommendations: "date DESC, id DESC", commissions: "year DESC, id DESC" };
 const SETTING_KEYS = ["agency_name", "agent_name", "agent_npn", "agency_phone", "agency_email", "states", "tpmo_orgs", "tpmo_plans", "carriers", "seeded",
-  "sched_hours", "sched_slot", "sched_days", "sched_rooms", "sched_durations"];
+  "sched_hours", "sched_slot", "sched_days", "sched_rooms", "sched_durations", "commission_rates", "lock_minutes"];
 const INTAKE_KINDS = ["beneficiary", "referral", "service"];
 
 function clean(table, body) {
@@ -150,12 +160,12 @@ function clean(table, body) {
   return out;
 }
 function touch(db, table, data) {
-  if ((table === "tasks" || table === "activities") && data.case_id)
+  if ((table === "tasks" || table === "activities" || table === "recommendations") && data.case_id)
     db.run("UPDATE cases SET updated_at=? WHERE id=?", [nowStamp(), data.case_id]);
 }
 function listRows(db, table, q) {
   const where = [], args = [];
-  const alias = table === "cases" ? "c." : table === "policies" ? "p." : "";
+  const alias = table === "cases" ? "c." : table === "policies" ? "p." : table === "commissions" ? "m." : "";
   const text = (q.q || "").trim();
   if (text && SEARCH_COLS[table]) for (const word of text.split(/\s+/)) {
     where.push("(" + SEARCH_COLS[table].map((c) => `${alias}${c} LIKE ?`).join(" OR ") + ")");
@@ -174,6 +184,10 @@ function listRows(db, table, q) {
     sql = "SELECT p.*, cl.name AS client_name FROM policies p LEFT JOIN clients cl ON cl.id=p.client_id";
     order = "p.effective_date DESC, p.id DESC";
   }
+  if (table === "commissions") {
+    sql = "SELECT m.*, cl.name AS client_name, p.plan_name FROM commissions m LEFT JOIN clients cl ON cl.id=m.client_id LEFT JOIN policies p ON p.id=m.policy_id";
+    order = "m.year DESC, m.id DESC";
+  }
   if (table === "appointments") {
     if (q.from) { where.push("start >= ?"); args.push(q.from); }
     if (q.to) { where.push("start < ?"); args.push(q.to); }
@@ -189,6 +203,7 @@ function caseDetail(db, cid) {
   c.activities = all(db, "SELECT * FROM activities WHERE case_id=? ORDER BY date DESC, id DESC", [cid]);
   c.intakes = all(db, "SELECT * FROM intakes WHERE case_id=?", [cid]);
   c.policies = all(db, "SELECT * FROM policies WHERE case_id=? ORDER BY id DESC", [cid]);
+  c.recommendations = all(db, "SELECT * FROM recommendations WHERE case_id=? ORDER BY date DESC, id DESC", [cid]);
   c.client = null;
   if (c.client_id) {
     c.client = get(db, "SELECT * FROM clients WHERE id=?", [c.client_id]);
@@ -275,6 +290,14 @@ function convertIntake(db, iid, body) {
   db.run("UPDATE intakes SET status='accepted', client_id=?, case_id=? WHERE id=?", [clientId, cid, iid]);
   return { case_id: cid, client_id: clientId };
 }
+const premiumCents = (t) => { const m = /(\d+(?:\.\d{1,2})?)/.exec(String(t || "").replace(/,/g, "")); return m ? Math.round(parseFloat(m[1]) * 100) : 0; };
+function expectedCommission(db, planType, premium, firstYear) {
+  let rates = {}; try { rates = JSON.parse(one(db, "SELECT value FROM settings WHERE key='commission_rates'") || "{}"); } catch (e) {}
+  const r = rates[planType] || {}, kind = firstYear ? "initial" : "renewal";
+  if (r[kind + "_pct"]) return [kind, Math.round(premiumCents(premium) * 12 * parseFloat(r[kind + "_pct"]) / 100)];
+  if (r[kind]) return [kind, Math.round(parseFloat(r[kind]) * 100)];
+  return [kind, 0];
+}
 function recordEnrollment(db, cid, body) {
   const c = get(db, "SELECT * FROM cases WHERE id=?", [cid]);
   if (!c) throw new ApiError(404, "Case not found");
@@ -290,7 +313,10 @@ function recordEnrollment(db, cid, body) {
   db.run("UPDATE cases SET status=?, effective_date=COALESCE(NULLIF(?,''),effective_date), election_period=COALESCE(NULLIF(?,''),election_period), updated_at=? WHERE id=?",
     [status, p.effective_date || "", body.election_period || "", nowStamp(), cid]);
   db.run("UPDATE clients SET kind='client' WHERE id=? AND kind='prospect'", [c.client_id]);
-  return { policy_id: pid, status };
+  const [kind, cents] = expectedCommission(db, p.plan_type, p.premium, c.kind === "new_to_medicare");
+  if (cents) db.run("INSERT INTO commissions(policy_id,client_id,carrier,plan_type,kind,year,expected_cents,agent,notes) VALUES (?,?,?,?,?,?,?,?,?)",
+    [pid, c.client_id, p.carrier || "", p.plan_type || "", kind, +(p.effective_date || isoDay(new Date())).slice(0, 4), cents, c.agent || "", "Expected from your commission rates"]);
+  return { policy_id: pid, status, commission_cents: cents };
 }
 
 /* Clients whose Initial Enrollment Period is open now or opens within `months` months */
@@ -319,8 +345,8 @@ function dashboard(db) {
   return {
     counts: {
       new_intakes: n("SELECT COUNT(*) FROM intakes WHERE status='new'"),
-      open_cases: n("SELECT COUNT(*) FROM cases WHERE status NOT IN ('enrolled','lost')"),
-      appointments_week: n("SELECT COUNT(*) FROM cases WHERE substr(appointment_at,1,10) BETWEEN ? AND ? AND status NOT IN ('enrolled','lost')", [today, week]),
+      open_cases: n("SELECT COUNT(*) FROM cases WHERE status NOT IN ('enrolled','closed','lost')"),
+      appointments_week: n("SELECT COUNT(*) FROM cases WHERE substr(appointment_at,1,10) BETWEEN ? AND ? AND status NOT IN ('enrolled','closed','lost')", [today, week]),
       open_tasks: n("SELECT COUNT(*) FROM tasks WHERE status!='done'"),
       overdue_tasks: n("SELECT COUNT(*) FROM tasks WHERE status!='done' AND due_date!='' AND due_date<?", [today]),
       clients: n("SELECT COUNT(*) FROM clients WHERE kind IN ('client','prospect')"),
@@ -332,7 +358,7 @@ function dashboard(db) {
     intakes: all(db, "SELECT id,kind,name,summary,submitted_at FROM intakes WHERE status='new' ORDER BY submitted_at DESC LIMIT 6"),
     appointments: all(db, "SELECT c.id, c.title, c.appointment_at, c.appointment_type, c.soa_signed_at, c.soa_products, cl.name AS client_name FROM cases c " +
       "LEFT JOIN clients cl ON cl.id=c.client_id WHERE c.appointment_at!='' AND c.appointment_at IS NOT NULL AND substr(c.appointment_at,1,10)>=? " +
-      "AND c.status NOT IN ('enrolled','lost') ORDER BY c.appointment_at LIMIT 12", [today]),
+      "AND c.status NOT IN ('enrolled','closed','lost') ORDER BY c.appointment_at LIMIT 12", [today]),
     due_soon: all(db, "SELECT t.*, c.title AS case_title FROM tasks t JOIN cases c ON c.id=t.case_id WHERE t.status!='done' AND t.due_date!='' " +
       "AND t.due_date IS NOT NULL AND t.due_date<=? ORDER BY t.due_date LIMIT 10", [week]),
     t65: turning65(db).slice(0, 8),
@@ -374,6 +400,14 @@ function api(db, method, parts, q, body) {
       return { ok: true };
     }
   }
+  // the online demo has no accounts and keeps no activity log
+  if (head === "users") { if (method === "GET") return []; throw new ApiError(403, "Logins aren't available in the online demo"); }
+  if (head === "audit" && method === "GET") return [];
+  if (head === "restore" && method === "POST") {
+    const bin = atob(body.data || ""), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (new TextDecoder().decode(bytes.slice(0, 15)) !== "SQLite format 3") throw new ApiError(400, "That isn't an Argent Intake database");
+    return { ok: true, _replace: bytes };
+  }
   if (head === "backup") {
     if (method === "POST") return { file: "not needed in the demo: everything is saved in this browser automatically" };
     return { folder: "Online demo: data is saved in this browser only. Use Export to download it.", files: [] };
@@ -408,7 +442,11 @@ function api(db, method, parts, q, body) {
     if (cols.length) {
       const vals = Object.values(d);
       let sets = cols.map((c) => `${c}=?`).join(",");
-      if (table === "cases") { sets += ",updated_at=?"; vals.push(nowStamp()); }
+      if (table === "cases") {
+        sets += ",updated_at=?"; vals.push(nowStamp());
+        if ("status" in d && !("completed_at" in d))
+          sets += ["enrolled", "closed", "lost"].includes(d.status) ? `,completed_at=COALESCE(completed_at, '${isoDay(new Date())}')` : ",completed_at=NULL";
+      }
       db.run(`UPDATE ${table} SET ${sets} WHERE id=?`, [...vals, rid]);
     }
     const row = get(db, `SELECT * FROM ${table} WHERE id=?`, [rid]);
@@ -434,6 +472,15 @@ async function handle(request) {
   const q = Object.fromEntries(url.searchParams);
   let body = {};
   if (method !== "GET" && method !== "HEAD") { try { body = JSON.parse((await request.text()) || "{}"); } catch (e) { return jsonResp({ error: "Invalid JSON" }, 400); } }
+  if (parts[0] === "auth") {
+    if (parts[1] === "status") return jsonResp({ enabled: false, user: null, lock_minutes: 0, users: [], demo: true });
+    if (parts[1] === "logout") return jsonResp({ ok: true });
+    return jsonResp({ error: "Logins aren't available in the online demo" }, 403);
+  }
+  if (parts[0] === "backup" && parts[1] === "raw" && method === "GET") {
+    const db = await getDb();
+    return new Response(db.export(), { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" } });
+  }
   if (parts[0] === "demo" && parts[1] === "reset" && method === "POST") {
     DB = null; try { await kv("del", "db"); } catch (e) {} await getDb(); return jsonResp({ ok: true });
   }
@@ -444,6 +491,9 @@ async function handle(request) {
       db.run("BEGIN");
       let res = api(db, method, parts, q, body), code = method === "POST" ? 201 : 200;
       if (res instanceof Created) { res = res.body; code = 201; }
+      if (res && res._replace) {           // restore: swap in the uploaded database
+        db.run("COMMIT"); DB = new SQL.Database(res._replace); await persist(); return jsonResp({ ok: true });
+      }
       db.run("COMMIT");
       if (method !== "GET") schedulePersist();
       return jsonResp(res, code);
