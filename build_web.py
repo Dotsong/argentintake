@@ -30,7 +30,7 @@ import server  # noqa: E402
 
 DEMO_SETTINGS = {
     "agency_name": "Harbor Point Medicare Advisors (demo)", "agent_name": "Jordan Lee", "agent_npn": "00000000 (demo)",
-    "agency_phone": "(555) 610-4400", "agency_email": "hello@harborpoint.example.com", "states": "FL, GA",
+    "agency_phone": "(555) 610-4400", "agency_email": "hello@harborpoint.example.com", "states": "FL, GA, OR",
     "tpmo_orgs": "6", "tpmo_plans": "48",
     "carriers": "Aetna, Anthem, Cigna, Devoted Health, Humana, Mutual of Omaha, UnitedHealthcare, Wellcare",
 }
@@ -62,6 +62,9 @@ def build_db(path):
     con.execute("UPDATE clients SET notes='Fictional demo client.' WHERE notes LIKE '%[example]%'")
     con.execute("UPDATE policies SET notes='' WHERE notes='[example]'")
     con.execute("UPDATE appointments SET notes=TRIM(REPLACE(notes, '[example]', ''))")
+    for t in ("licenses", "baas", "trainings", "incidents", "marketing_costs", "campaigns", "documents", "commissions"):
+        con.execute(f"UPDATE {t} SET notes=TRIM(REPLACE(notes, '[example]', ''))")
+    con.execute("DELETE FROM settings WHERE key='examples_hipaa'")
     con.commit()
     con.execute("VACUUM")
     con.close()

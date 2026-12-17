@@ -121,7 +121,8 @@ async function route() {
       case "commissions": await commissionsView(); break;
       case "today": await todayClientsView(parts[1]); break;
       case "schedule": await scheduleView(parts); break;
-      case "compliance": await complianceView(); break;
+      case "compliance": parts[1] === "licensing" ? await licensingView() : parts[1] === "hipaa" ? await hipaaView() : await complianceView(); break;
+      case "outreach": await outreachView(parts[1]); break;
       case "settings": parts[1] === "audit" ? await auditView(parts) : await settingsView(); break;
       default: view().innerHTML = `<p>Page not found.</p>`;
     }
@@ -222,9 +223,12 @@ async function dashboardView() {
     <div class="card"><h3>Due this week</h3>
       ${d.due_soon.length ? `<ul class="list">${d.due_soon.map((t) => `<li><span class="pill ${t.due_date < today() ? "urgent" : ""}">${fmtDate(t.due_date)}</span><span class="grow">${h(t.title)}</span><a class="small" href="#/cases/${t.case_id}/tasks">${h(t.case_title)}</a></li>`).join("")}</ul>` : `<div class="empty">Nothing due in the next 7 days.</div>`}
     </div>
+    <div id="dash-outreach"></div><div id="dash-lic"></div>
     ${d.pending_policies.length ? `<div class="card"><h3>Pending applications <a class="small" href="#/policies">Book →</a></h3><ul class="list">${d.pending_policies.map((p) => `<li><a href="#/clients/${p.client_id}">${h(p.client_name || "")}</a><span class="grow small">${h(p.carrier || "")} ${h(p.plan_name || "")} ${p.plan_type ? `(${h(p.plan_type)})` : ""}</span><span class="small muted">eff. ${fmtDate(p.effective_date) || "TBD"}</span></li>`).join("")}</ul></div>` : ""}
   </div>`;
   todayScheduleCard($("#dash-today")).catch((e) => console.error(e));
+  outreachDashCard($("#dash-outreach")).catch((e) => console.error(e));
+  licensingDashCard($("#dash-lic")).catch((e) => console.error(e));
 }
 function greeting() { const hr = new Date().getHours(); return hr < 12 ? "morning" : hr < 18 ? "afternoon" : "evening"; }
 function pipelineCard(p) {
@@ -468,12 +472,14 @@ async function caseDetail(id, tab) {
     </div>
     <div>
       <div class="card"><h3>Enrollment windows</h3>${windowsHtml(facts)}</div>
+      <div id="case-docs"></div>
       <div class="card"><h3>Progress</h3>
         <dl class="kv"><dt>Tasks</dt><dd>${done} of ${c.tasks.length} done</dd><dt>Activity</dt><dd>${c.activities.length}${c.activities[0] ? ` · last ${fmtDate(c.activities[0].date)}` : ""}</dd>
         ${c.effective_date ? `<dt>Effective</dt><dd>${fmtDate(c.effective_date)}</dd>` : ""}${c.follow_up ? `<dt>Follow-up</dt><dd>${fmtDate(c.follow_up)}</dd>` : ""}<dt>Created</dt><dd>${fmtDate(c.created_at)}</dd></dl>
         ${c.tasks.length ? `<div class="bar"><i style="width:${Math.round(100 * done / c.tasks.length)}%"></i></div>` : ""}</div>
     </div></div>`;
   caseScheduleCard(c, $("#case-sched", T)).catch((e) => console.error(e));
+  documentsCard($("#case-docs", T), (c.documents || []).filter((d) => d.kind !== "recording"), { client_id: c.client_id, case_id: c.id, kind: c.soa_signed_at ? "enrollment" : "soa" });
   if ($("#outcome-edit", T)) $("#outcome-edit", T).onclick = () => closeCase(c, c.status);
   $("[data-show]", T) && ($("[data-show]", T).onclick = (e) => { const m = $(".mbi", T); m.textContent = MEDICARE.mbiFormat(m.dataset.mbi); e.target.remove(); });
   $("#soa-now") && ($("#soa-now").onclick = () => openModal({
@@ -486,7 +492,7 @@ async function caseDetail(id, tab) {
 }
 
 async function enrollModal(c) {
-  const s = await api("settings");
+  const [s, lics] = await Promise.all([api("settings"), api("licenses?limit=5000").catch(() => [])]);
   const ws = MEDICARE.windows(medicareFacts(c.client, c.intakes)).filter((w) => w.status === "open");
   const next = new Date(); next.setMonth(next.getMonth() + 1, 1);
   openModal({
@@ -500,7 +506,14 @@ async function enrollModal(c) {
       { k: "notes", label: "Notes", type: "textarea", full: true, rows: 2 },
     ],
     values: { plan_type: "MAPD", effective_date: (ws.find((w) => w.effective) || {}).effective || `${next.getFullYear()}-${pad2(next.getMonth() + 1)}-01`, election_period: c.election_period || "", status: "pending" },
-    extra: `<datalist id="carrier-list">${splitList(s.carriers).map((x) => `<option value="${h(x)}">`).join("")}</datalist>${ws.length ? `<div class="full notebox small" style="grid-column:1/-1">Open now for this client: ${ws.map((w) => h(w.name)).join(" · ")}</div>` : ""}`,
+    extra: `<datalist id="carrier-list">${splitList(s.carriers).map((x) => `<option value="${h(x)}">`).join("")}</datalist>${ws.length ? `<div class="full notebox small" style="grid-column:1/-1">Open now for this client: ${ws.map((w) => h(w.name)).join(" · ")}</div>` : ""}<div class="full small" id="lic-warn" style="grid-column:1/-1"></div>`,
+    onInput: (v, bg) => {
+      const box = $("#lic-warn", bg); if (!box) return;
+      const st = (c.client?.state || MEDICARE.stateFromZip(c.client?.zip) || "").toUpperCase();
+      const issues = v.plan_type === "Medigap" || /dental|vision|hearing|hospital|cancer/i.test(v.plan_type) ? licenseIssues(lics, { agent: SEC.user?.name || c.agent || "", state: st, on: v.effective_date }).filter((x) => /license|E&O/.test(x))
+        : licenseIssues(lics, { agent: SEC.user?.name || c.agent || "", carrier: v.carrier, state: st, year: (v.effective_date || "").slice(0, 4), on: v.effective_date });
+      box.innerHTML = issues.length ? `<div class="notebox warn">${issues.map((x) => `⚠ ${h(x)}`).join("<br>")}<br><span class="muted">From Compliance → Licensing. Check before submitting.</span></div>` : "";
+    },
     onSave: async (v) => { await api(`cases/${c.id}/enroll`, { method: "POST", body: v }); toast("Application recorded"); location.hash = `#/cases/${c.id}/plans`; route(); },
   });
 }
@@ -535,12 +548,13 @@ function activityHtml(e) {
   const chk = (v, yes, no) => v === "yes" ? `<span class="pill open">${yes}</span>` : v === "no" ? `<span class="pill urgent">${no}</span>` : "";
   return `<div class="entry ${h(e.kind)}"><div class="when">${fmtDate(e.date)} · ${h(cap(e.kind))}${meta ? ` · ${h(meta)}` : ""} ${["call", "meeting"].includes(e.kind) ? chk(e.recorded, "recorded", "not recorded") + " " + chk(e.disclaimer_read, "TPMO disclaimer read", "no disclaimer") : ""}</div>
     ${e.summary ? `<div class="pre"><b>${nl(e.summary)}</b></div>` : ""}
+    ${e.recording_ref || e._recDocs?.length ? `<div class="small rec-ref">Recording: ${e.recording_ref ? (/^https?:\/\//.test(e.recording_ref) ? `<a href="${h(e.recording_ref)}" target="_blank" rel="noopener">${h(e.recording_ref.replace(/^https?:\/\//, "").slice(0, 60))}</a>` : h(e.recording_ref)) : ""}${(e._recDocs || []).map((d) => ` <a href="/api/documents/${d.id}/file?inline=1" target="_blank" rel="noopener">${h(d.name)}</a>`).join("")}</div>` : ""}
     ${e.outcome || e.next_steps ? `<dl class="kv">${e.outcome ? `<dt>Outcome</dt><dd>${nl(e.outcome)}</dd>` : ""}${e.next_steps ? `<dt>Next steps</dt><dd>${nl(e.next_steps)}</dd>` : ""}</dl>` : ""}</div>`;
 }
 function caseLog(c, T) {
   T.innerHTML = `<div class="row no-print" style="margin-bottom:14px">
       <button class="btn primary" data-k="call">+ Call</button><button class="btn" data-k="meeting">+ Meeting</button><button class="btn" data-k="email">+ Email / text</button><button class="btn" data-k="note">+ Note</button></div>
-    <div class="card">${c.activities.length ? c.activities.map((e) => `<div style="position:relative">${activityHtml(e)}<div class="no-print" style="position:absolute;top:0;right:0"><button class="btn ghost sm" data-ed="${e.id}">Edit</button><button class="btn ghost sm danger" data-del="${e.id}">✕</button></div></div>`).join("")
+    <div class="card">${c.activities.length ? c.activities.map((e) => { e._recDocs = (c.documents || []).filter((d) => d.activity_id === e.id); return `<div style="position:relative">${activityHtml(e)}<div class="no-print" style="position:absolute;top:0;right:0">${["call", "meeting"].includes(e.kind) && e.recorded === "yes" ? `<button class="btn ghost sm" data-rec="${e.id}" title="Attach the recording file">+ Recording</button>` : ""}<button class="btn ghost sm" data-ed="${e.id}">Edit</button><button class="btn ghost sm danger" data-del="${e.id}">✕</button></div></div>`; }).join("")
       : `<div class="empty">No activity yet. Log calls and meetings here (sales calls must be recorded and kept for 10 years).</div>`}</div>`;
   const open = (kind, e = {}) => {
     const talk = ["call", "meeting"].includes(kind);
@@ -553,7 +567,8 @@ function caseLog(c, T) {
       { k: "direction", label: "Direction", type: "select", opts: [["outbound", "Outbound"], ["inbound", "Inbound"]] },
       { k: "duration_min", label: "Minutes", type: "number" },
       { k: "recorded", label: "Recorded?", type: "select", opts: [["", "—"], ["yes", "Yes"], ["no", "No"]], hint: "Required for marketing & enrollment calls" },
-      { k: "disclaimer_read", label: "TPMO disclaimer read?", type: "select", opts: [["", "—"], ["yes", "Yes"], ["no", "No"]], hint: "Within the first minute" });
+      { k: "disclaimer_read", label: "TPMO disclaimer read?", type: "select", opts: [["", "—"], ["yes", "Yes"], ["no", "No"]], hint: "Within the first minute" },
+      { k: "recording_ref", label: "Recording link or ID", full: true, hint: "Where the recording is kept (phone system link, file name, call ID). Or attach the file after saving. Keep 10 years." });
     fields.push({ k: "outcome", label: "Outcome", full: true }, { k: "next_steps", label: "Next steps", full: true });
     openModal({
       title: e.id ? "Edit activity" : `New ${kind === "email" ? "email / text" : kind}`, fields,
@@ -568,6 +583,7 @@ function caseLog(c, T) {
   };
   $$("[data-k]", T).forEach((b) => b.onclick = () => open(b.dataset.k));
   $$("[data-ed]", T).forEach((b) => b.onclick = () => { const e = c.activities.find((x) => x.id == b.dataset.ed); open(e.kind, e); });
+  $$("[data-rec]", T).forEach((b) => b.onclick = () => uploadDocModal({ client_id: c.client_id, case_id: c.id, activity_id: +b.dataset.rec, kind: "recording" }, route));
   $$("[data-del]", T).forEach((b) => b.onclick = async () => { if (confirmBox("Delete this entry?")) { await api(`activities/${b.dataset.del}`, { method: "DELETE" }); route(); } });
 }
 
@@ -604,14 +620,16 @@ const CLIENT_FIELDS = [
   { k: "kind", label: "Type", type: "select", opts: ["prospect", "client", "caregiver", "partner"] },
   { k: "dob", label: "Date of birth", type: "date" }, { k: "phone", label: "Phone", type: "tel" },
   { k: "email", label: "Email", type: "email" }, { k: "preferred_contact", label: "Preferred contact", type: "select", opts: ["", "Phone", "Text", "Email"] },
-  { k: "address", label: "Address", full: true }, { k: "zip", label: "ZIP" }, { k: "county", label: "County" },
+  { k: "address", label: "Address", full: true }, { k: "zip", label: "ZIP" }, { k: "county", label: "County" }, { k: "state", label: "State", hint: "Filled from the ZIP if blank" },
   { k: "mbi", label: "Medicare number (MBI)", hint: "11 characters" }, { k: "medicaid", label: "Medicaid / Extra Help", type: "select", opts: ["", "No", "Full Medicaid", "Medicare Savings Program", "Extra Help (LIS)", "Not sure"] },
   { k: "part_a_date", label: "Part A effective", type: "date" }, { k: "part_b_date", label: "Part B effective", type: "date" },
-  { k: "language", label: "Language" }, { k: "ptc_date", label: "Permission to contact given", type: "date" },
+  { k: "language", label: "Language" }, { k: "ptc_date", label: "Permission to contact given", type: "date", hint: "Valid 12 months" },
+  { k: "lead_source", label: "Lead source", list: "lead-src", hint: "How they found you" },
   { k: "authorized_rep", label: "Authorized representative / POA", full: true },
   { k: "notes", label: "Notes", type: "textarea", full: true },
 ];
 const CL = { q: "", kind: "" };
+const leadSrcList = () => `<datalist id="lead-src">${(typeof DEFAULT_SOURCES !== "undefined" ? DEFAULT_SOURCES : []).map((x) => `<option value="${h(x)}">`).join("")}</datalist>`;
 async function clientsView() {
   const list = await api(`clients?q=${encodeURIComponent(CL.q)}&kind=${CL.kind}`);
   view().innerHTML = `<div class="page-head"><div><h1>Clients</h1><p>Beneficiaries, prospects, caregivers and referral partners.</p></div><button class="btn primary" id="nc">New record</button></div>
@@ -620,7 +638,8 @@ async function clientsView() {
     const ag = ageOf(c.dob), elig = MEDICARE.eligibilityMonth(c.dob);
     const t65 = elig && !c.part_b_date && (elig - new Date()) / 864e5 < 215 && (elig - new Date()) / 864e5 > -120;
     return `<tr class="click" data-id="${c.id}"><td><b>${h(c.name)}</b>${t65 ? ' <span class="pill upcoming">turning 65</span>' : ""}</td><td>${pill("kind", c.kind)}</td><td>${ag ?? ""}</td><td>${h(c.phone || "")}</td><td>${h(c.zip || "")}</td><td class="small">${c.part_b_date ? `A/B since ${fmtDate(c.part_b_date)}` : c.medicaid && c.medicaid !== "No" ? h(c.medicaid) : ""}</td><td class="muted">${fmtDate(c.created_at)}</td></tr>`; }).join("")}</tbody></table>` : `<div class="card empty">No records yet. Accepted intakes create records automatically.</div>`}`;
-  $("#nc").onclick = () => openModal({ title: "New record", fields: CLIENT_FIELDS, wide: true, values: { kind: CL.kind || "prospect" }, onSave: async (v) => { const c = await api("clients", { method: "POST", body: v }); location.hash = `#/clients/${c.id}`; } });
+  $("#nc").onclick = () => openModal({ title: "New record", fields: CLIENT_FIELDS, wide: true, values: { kind: CL.kind || "prospect" }, extra: leadSrcList(),
+    onSave: async (v) => { if (!v.state) v.state = MEDICARE.stateFromZip(v.zip); const c = await api("clients", { method: "POST", body: v }); location.hash = `#/clients/${c.id}`; } });
   $$("#ck button").forEach((b) => b.onclick = () => { CL.kind = b.dataset.v; clientsView(); });
   let tmr; $("#cq").oninput = (e) => { clearTimeout(tmr); tmr = setTimeout(() => { CL.q = e.target.value; clientsView().then(() => { const i = $("#cq"); i.focus(); i.setSelectionRange(99, 99); }); }, 300); };
   $$("tr.click").forEach((r) => r.onclick = () => location.hash = `#/clients/${r.dataset.id}`);
@@ -629,20 +648,30 @@ async function clientDetail(id) {
   const c = await api(`clients/${id}`);
   const facts = medicareFacts(c, c.intakes);
   const mbiBad = c.mbi && !MEDICARE.mbiValid(c.mbi);
-  view().innerHTML = `<div class="page-head"><div><a class="small" href="#/clients">← Clients</a><h1>${h(c.name)}</h1><div class="row">${pill("kind", c.kind)}${c.dob ? `<span class="muted small">Age ${ageOf(c.dob)}</span>` : ""}${c.ptc_date ? `<span class="pill open">Permission to contact ${fmtDate(c.ptc_date)}</span>` : `<span class="pill urgent">No permission to contact on file</span>`}</div></div>
-    <div class="row"><button class="btn primary" id="nca">New case</button><button class="btn" id="ed">Edit</button><button class="btn danger" id="dl">Delete</button></div></div>
+  const ptc = MEDICARE.ptcStatus(c.ptc_date), hasPlan = c.policies.some((p) => p.status === "active");
+  const ptcPill = ptc.status === "ok" ? `<span class="pill open" title="${h(ptc.text)}">Permission to contact until ${fmtDate(ptc.expires)}</span>`
+    : hasPlan && ptc.status !== "none" ? `<span class="pill" title="${h(ptc.text)}">Existing client · permission ${ptc.status === "expired" ? "expired" : "expiring"} ${fmtDate(ptc.expires)}</span>`
+    : hasPlan ? "" : `<span class="pill ${ptc.status === "expiring" ? "high" : "urgent"}">${h(ptc.text)}</span>`;
+  view().innerHTML = `<div class="page-head"><div><a class="small" href="#/clients">← Clients</a><h1>${h(c.name)}</h1><div class="row">${pill("kind", c.kind)}${c.dob ? `<span class="muted small">Age ${ageOf(c.dob)}</span>` : ""}${ptcPill}${ptc.status !== "ok" ? `<button class="btn ghost sm" id="ptc-renew">Record permission today</button>` : ""}${c.lead_source ? `<span class="small muted">Source: ${h(c.lead_source)}</span>` : ""}</div></div>
+    <div class="row"><button class="btn primary" id="nca">New case</button><button class="btn" id="msg">Send message</button><button class="btn" id="ed">Edit</button><button class="btn danger" id="dl">Delete</button></div></div>
   <div class="grid g2"><div><div class="card"><h3>Details</h3><dl class="kv">${CLIENT_FIELDS.filter((f) => !["name", "kind"].includes(f.k) && c[f.k]).map((f) => `<dt>${f.label}</dt><dd>${
       f.k === "mbi" ? `<span class="mbi" data-mbi="${h(c.mbi)}">${h(MEDICARE.mbiMask(c.mbi))}</span> <button class="btn ghost sm" data-show>show</button>${mbiBad ? ' <span class="pill urgent">check format</span>' : ""}` : f.type === "date" ? fmtDate(c[f.k]) : nl(c[f.k])}</dd>`).join("") || "<dd class='muted'>No details.</dd>"}</dl></div>
     <div id="client-sched"></div>
     <div class="card"><h3>Plans</h3>${c.policies.length ? policyRows(c.policies) : `<div class="empty">No plans recorded.</div>`}</div>
     <div class="card"><h3>Cases</h3>${c.cases.length ? `<ul class="list">${c.cases.map((x) => `<li>${pill("kind", x.kind)}<a class="grow" href="#/cases/${x.id}">${h(x.title)}</a>${pill("status", x.status)}</li>`).join("")}</ul>` : `<div class="empty">None yet.</div>`}</div>
-    <div class="card"><h3>Intake forms</h3>${c.intakes.length ? `<ul class="list">${c.intakes.map((i) => `<li><a href="#/intakes/${i.id}">${h(lab("kind", i.kind))}</a><span class="muted small">${fmtDate(i.submitted_at)}</span></li>`).join("")}</ul>` : `<div class="empty">None.</div>`}</div></div>
+    <div class="card"><h3>Intake forms</h3>${c.intakes.length ? `<ul class="list">${c.intakes.map((i) => `<li><a href="#/intakes/${i.id}">${h(lab("kind", i.kind))}</a><span class="muted small">${fmtDate(i.submitted_at)}</span></li>`).join("")}</ul>` : `<div class="empty">None.</div>`}</div>
+    <div id="client-docs"></div>
+    ${c.messages.length ? `<div class="card"><h3>Messages sent</h3><ul class="list wrap">${c.messages.slice(0, 15).map((m) => `<li><span class="small when">${fmtShort(m.sent_at)}</span><span class="grow">${h(cap(m.channel))} · ${h(m.subject || m.template || "")}</span>${m.purpose === "marketing" ? `<span class="pill upcoming">marketing</span>` : ""}</li>`).join("")}</ul></div>` : ""}</div>
   <div><div class="card"><h3>Enrollment windows</h3>${windowsHtml(facts)}</div>${flagsHtml(facts, "client")}
   ${can.owner() ? `<p class="small no-print"><a href="#/settings/audit/client/${id}">Who has opened or changed this record →</a></p>` : ""}</div></div>`;
   $("[data-show]") && ($("[data-show]").onclick = (e) => { const m = $(".mbi"); m.textContent = MEDICARE.mbiFormat(m.dataset.mbi); e.target.remove(); });
   wirePolicyEdits(view(), c.policies);
   clientScheduleCard(id, $("#client-sched")).catch((e) => console.error(e));
-  $("#ed").onclick = () => openModal({ title: "Edit record", fields: CLIENT_FIELDS, values: c, wide: true, onSave: async (v) => {
+  documentsCard($("#client-docs"), c.documents, { client_id: id });
+  $("#msg").onclick = () => sendMessageModal(id);
+  if ($("#ptc-renew")) $("#ptc-renew").onclick = async () => { await api(`clients/${id}`, { method: "PUT", body: { ptc_date: today() } }); toast("Permission to contact recorded for 12 months"); route(); };
+  $("#ed").onclick = () => openModal({ title: "Edit record", fields: CLIENT_FIELDS, values: c, wide: true, extra: leadSrcList(), onSave: async (v) => {
+    if (!v.state) v.state = MEDICARE.stateFromZip(v.zip);
     if (v.mbi && !MEDICARE.mbiValid(v.mbi) && !confirmBox(`"${v.mbi}" doesn't look like a valid Medicare number (MBI). Save anyway?`)) throw new Error("cancelled");
     await api(`clients/${id}`, { method: "PUT", body: v }); route(); } });
   $("#dl").onclick = async () => { if (confirmBox("Delete this record and its plans? Cases stay but are unlinked.")) { await api(`clients/${id}`, { method: "DELETE" }); location.hash = "#/clients"; } };
@@ -671,8 +700,9 @@ async function policiesView() {
 
 /* ---------------- compliance ---------------- */
 async function complianceView() {
-  const [cases, clients, acts, recs] = await Promise.all([api("cases"), api("clients"), api("activities?limit=2000"),
-    can.licensed() ? api("recommendations?limit=5000").catch(() => null) : Promise.resolve(null)]);
+  const [cases, clients, acts, recs, policies, docs, lics, hipaa, s] = await Promise.all([api("cases"), api("clients?limit=5000"), api("activities?limit=5000"),
+    can.licensed() ? api("recommendations?limit=5000").catch(() => null) : Promise.resolve(null), api("policies?limit=5000"), api("documents?kind=recording&limit=5000"),
+    api("licenses?limit=5000"), hipaaAttention().catch(() => []), api("settings")]);
   const open = cases.filter(isOpenCase);
   const soa = open.filter((c) => c.appointment_at && c.appointment_at.slice(0, 10) >= today()).map((c) => ({ c, s: MEDICARE.soaCheck(c) }));
   const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
@@ -680,16 +710,28 @@ async function complianceView() {
   const calls = acts.filter((a) => ["call", "meeting"].includes(a.kind) && a.date >= since && !serviceCase.has(a.case_id) && (a.recorded !== "yes" || a.disclaimer_read !== "yes"));
   const caseTitle = Object.fromEntries(cases.map((c) => [c.id, c.client_name || c.title]));
   const noPtc = clients.filter((c) => c.kind === "prospect" && !c.ptc_date);
+  // permission to contact runs out after 12 months; existing clients with an active plan are fine
+  const active = new Set(policies.filter((p) => p.status === "active").map((p) => p.client_id));
+  const ptcOld = clients.filter((c) => ["prospect", "client"].includes(c.kind) && c.ptc_date && !active.has(c.id)).map((c) => ({ c, p: MEDICARE.ptcStatus(c.ptc_date) })).filter((x) => ["expired", "expiring"].includes(x.p.status));
+  // recorded sales calls should have the recording saved somewhere
+  const recDoc = new Set(docs.map((d) => d.activity_id));
+  const noRecording = acts.filter((a) => ["call", "meeting"].includes(a.kind) && a.recorded === "yes" && a.date >= since && !serviceCase.has(a.case_id) && !a.recording_ref && !recDoc.has(a.id));
+  const la = licensingAttention(lics, s);
+  const licIssues = [...la.soon.map((l) => `${l.agent || ""}: ${LIC_KINDS[l.kind]} ${l.state || l.carrier || ""} ${daysUntil(l.expires) < 0 ? "expired" : "expires"} ${fmtDate(l.expires)}`), ...la.missing.map((m) => `${m} missing`)];
   const badMbi = clients.filter((c) => c.mbi && !MEDICARE.mbiValid(c.mbi));
   const noPeriod = cases.filter((c) => ["submitted", "enrolled"].includes(c.status) && !c.election_period && c.kind !== "service");
   const hasRec = new Set((recs || []).map((x) => x.case_id));
   const noRec = recs ? cases.filter((c) => ["submitted", "enrolled"].includes(c.status) && !["service"].includes(c.kind) && !hasRec.has(c.id)) : null;
   const sec = (title, items, empty, row) => `<div class="card"><h3>${title} <span class="pill ${items.length ? "urgent" : "open"}">${items.length}</span></h3>${items.length ? `<ul class="list wrap">${items.map(row).join("")}</ul>` : `<div class="empty">${empty}</div>`}</div>`;
-  view().innerHTML = `<div class="page-head"><div><h1>Compliance checks</h1><p>Things CMS and your carriers expect you to document. Reminders only - follow your carriers' and FMO's compliance rules.</p></div></div>
+  view().innerHTML = `<div class="page-head"><div><h1>Compliance</h1><p>Things CMS and your carriers expect you to document. Reminders only - follow your carriers' and FMO's compliance rules.</p></div></div>${complianceTabs("")}
   <div class="grid g2">
     ${sec("Scope of Appointment for upcoming appointments", soa.filter((x) => x.s.status !== "ok"), "Every upcoming appointment has an SOA at least 48 hours ahead.", ({ c, s }) => `<li><a class="grow" href="#/cases/${c.id}">${h(c.client_name || c.title)}</a><span class="small">${fmtDT(c.appointment_at)}</span><span class="small muted note">${h(s.text)}</span></li>`)}
     ${sec("Calls / meetings without recording or disclaimer (90 days)", calls, "All recent calls are marked recorded with the TPMO disclaimer read.", (a) => `<li><a class="grow" href="#/cases/${a.case_id}/log">${h(caseTitle[a.case_id] || "Case")}</a><span class="small">${fmtDate(a.date)} · ${h(a.kind)}</span>${a.recorded !== "yes" ? '<span class="pill urgent">recording?</span>' : ""}${a.disclaimer_read !== "yes" ? '<span class="pill urgent">disclaimer?</span>' : ""}</li>`)}
     ${sec("Prospects without permission to contact", noPtc, "Every prospect has a permission-to-contact date.", (c) => `<li><a class="grow" href="#/clients/${c.id}">${h(c.name)}</a><span class="small muted">added ${fmtDate(c.created_at)}</span></li>`)}
+    ${sec("Permission to contact expired or expiring (12 months)", ptcOld, "No permission to contact has run out for people without a plan with you.", ({ c, p }) => `<li><a class="grow" href="#/clients/${c.id}">${h(c.name)}</a><span class="pill ${p.status === "expired" ? "urgent" : "high"}">${p.status === "expired" ? "expired" : "expires"} ${fmtDate(p.expires)}</span></li>`)}
+    ${sec("Recorded calls with no recording saved (90 days)", noRecording, "Every recorded sales call has a recording link or file.", (a) => `<li><a class="grow" href="#/cases/${a.case_id}/log">${h(caseTitle[a.case_id] || "Case")}</a><span class="small">${fmtDate(a.date)} · ${h(a.kind)}</span></li>`)}
+    ${lics.length ? sec("Licensing & certifications", licIssues, `Everything recorded is current for plan year ${sellingYear()}.`, (x) => `<li><a class="grow" href="#/compliance/licensing">${h(x)}</a></li>`) : ""}
+    ${sec("HIPAA binder", hipaa, "The yearly checklist is up to date and no incident deadlines are close.", (x) => `<li><a class="grow" href="#/compliance/hipaa">${h(x.text)}</a>${x.due ? dueTag(x.due, 14, { ok: "By", soon: "Due", past: "Overdue since" }) : ""}</li>`)}
     ${sec("Applications without an election period", noPeriod, "Every submitted application has its election period recorded.", (c) => `<li><a class="grow" href="#/cases/${c.id}">${h(c.client_name || c.title)}</a>${pill("status", c.status)}</li>`)}
     ${noRec ? sec("Applications without a recorded recommendation", noRec, "Every application has a needs analysis and recommendation on file.", (c) => `<li><a class="grow" href="#/cases/${c.id}/recommend">${h(c.client_name || c.title)}</a>${pill("status", c.status)}</li>`) : ""}
     ${sec("Medicare numbers to check", badMbi, "All stored Medicare numbers have a valid MBI format.", (c) => `<li><a class="grow" href="#/clients/${c.id}">${h(c.name)}</a><span class="small muted">${h(c.mbi)}</span></li>`)}
@@ -813,7 +855,8 @@ async function recEditor(c, r0) {
     values: { date: today(), agent: s.agent_name || c.agent || "", needs: needs0, current_review: cur ? `Current: ${cur}` : "", ...(r0 || {}) },
     after: `<datalist id="carrier-list">${splitList(s.carriers).map((x) => `<option value="${h(x)}">`).join("")}</datalist>
       <div class="full" style="grid-column:1/-1"><div class="row"><b class="grow">Plans compared</b><span class="small muted">Tick the plan you recommend. Est. yearly = premium × 12 + yearly drug cost.</span></div>
-      <div id="rec-plans" class="rec-plans"></div><button type="button" class="btn sm" id="rec-add">+ Add a plan</button></div>`,
+      <div id="rec-plans" class="rec-plans"></div><div class="row"><button type="button" class="btn sm" id="rec-add">+ Add a plan</button><button type="button" class="btn sm" id="rec-cms">+ From CMS plan data</button>
+      <a class="small" href="https://www.medicare.gov/plan-compare/" target="_blank" rel="noopener">Drug costs: Medicare Plan Finder ↗</a></div></div>`,
     onSave: async (v) => {
       readPlans();
       const body = { ...v, case_id: c.id, plans: JSON.stringify(plans.filter((p) => p.carrier || p.plan)), recommended: pick === undefined || pick === null ? "" : String(pick) };
@@ -832,6 +875,11 @@ async function recEditor(c, r0) {
     box.onchange = () => readPlans();
     $$("[data-rm]", box).forEach((b) => b.onclick = () => { readPlans(); plans.splice(+b.dataset.rm, 1); if (String(pick) === b.dataset.rm) pick = ""; else if (+pick > +b.dataset.rm) pick = String(+pick - 1); draw(); });
   };
+  $("#rec-cms", m.bg).onclick = () => catalogPicker(c.client, (picked) => {
+    readPlans();
+    plans = plans.filter((p) => p.carrier || p.plan).concat(picked);
+    draw();
+  });
   $("#rec-add", m.bg).onclick = () => { readPlans(); plans.push({ carrier: "", plan: "", type: plans[0]?.type || "MAPD", premium: "", drug_cost: "", moop: "", doctors: "", stars: "" }); draw(); };
   draw();
 }
@@ -949,6 +997,8 @@ async function settingsView() {
       <p class="small muted" style="word-break:break-all">Folder: ${h(b.folder)}</p>
       <ul class="list small">${b.files.filter((f) => f.endsWith(".db")).slice(0, 6).map((f) => `<li>${h(f)}</li>`).join("")}</ul></div>` : ""}
     <div id="sec-card" class="span-all"></div>
+    <div id="outlook-card"></div>
+    <div id="catalog-card"></div>
     <div class="card"><h3>Intake on a tablet or phone</h3>
       <p class="small">Start the app with <b>Start Argent Intake (network intake).bat</b>. The window shows an address like <code>http://192.168.1.20:8770/intake</code>. Open that on any device on the same Wi-Fi, e.g. a tablet at the front desk or at a seminar. Those devices can only see and submit intake forms; the rest of the app stays private to this computer.</p>
       <p class="small">Windows may ask to allow Python through the firewall the first time: allow it on <b>Private</b> networks only.</p></div>
@@ -960,6 +1010,8 @@ async function settingsView() {
   $("#sf").onsubmit = async (e) => { e.preventDefault(); const body = Object.fromEntries(new FormData(e.target)); await api("settings", { method: "PUT", body }); $("#agency-name").textContent = body.agency_name; toast("Saved"); };
   if ($("#ebk")) { $("#ebk").onclick = encryptedBackupModal; $("#rbk").onclick = restoreBackupModal; }
   securitySettingsCard($("#sec-card")).catch((e) => console.error(e));
+  outlookCard($("#outlook-card")).catch((e) => console.error(e));
+  planCatalogCard($("#catalog-card")).catch((e) => console.error(e));
   if ($("#bk")) $("#bk").onclick = async () => { const r = await api("backup", { method: "POST" }); toast(`Backup saved: ${r.file}`); settingsView(); };
   if ($("#ex")) $("#ex").onclick = async () => {
     const data = await api("export");

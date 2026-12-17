@@ -186,6 +186,79 @@ const MEDICARE = (() => {
   }
   const fmt = (d) => `${iso(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-  return { age, eligibilityMonth, windows, flags, soaCheck, mbiValid, mbiFormat, mbiMask, mbiClean, iso, parse, list };
+  /* ---------- permission to contact: valid 12 months from the request (42 CFR 422.2264 / 423.2264) ---------- */
+  function ptcStatus(ptcDate, t) {
+    const d = parse(ptcDate); if (!d) return { status: "none", text: "No permission to contact on file" };
+    const exp = new Date(d.getFullYear() + 1, d.getMonth(), d.getDate()), now = today0(t);
+    const left = Math.round((exp - now) / 864e5);
+    if (left < 0) return { status: "expired", expires: iso(exp), text: `Permission to contact expired ${iso(exp)}` };
+    if (left <= 30) return { status: "expiring", expires: iso(exp), left, text: `Permission to contact expires in ${left} day${left === 1 ? "" : "s"} (${iso(exp)})` };
+    return { status: "ok", expires: iso(exp), left, text: `Permission to contact valid until ${iso(exp)}` };
+  }
+
+  /* ---------- state from ZIP code (first three digits) ---------- */
+  const ZIP3 = [[5, 5, "NY"], [6, 9, "PR"], [10, 27, "MA"], [28, 29, "RI"], [30, 38, "NH"], [39, 49, "ME"], [50, 59, "VT"], [60, 69, "CT"],
+    [70, 89, "NJ"], [90, 99, "AE"], [100, 149, "NY"], [150, 196, "PA"], [197, 199, "DE"], [200, 205, "DC"], [206, 219, "MD"], [220, 246, "VA"],
+    [247, 268, "WV"], [269, 269, "MD"], [270, 289, "NC"], [290, 299, "SC"], [300, 319, "GA"], [320, 349, "FL"], [350, 369, "AL"], [370, 385, "TN"],
+    [386, 397, "MS"], [398, 399, "GA"], [400, 427, "KY"], [430, 459, "OH"], [460, 479, "IN"], [480, 499, "MI"], [500, 528, "IA"], [530, 549, "WI"],
+    [550, 567, "MN"], [569, 569, "DC"], [570, 577, "SD"], [580, 588, "ND"], [590, 599, "MT"], [600, 629, "IL"], [630, 658, "MO"], [660, 679, "KS"],
+    [680, 693, "NE"], [700, 715, "LA"], [716, 729, "AR"], [730, 749, "OK"], [750, 799, "TX"], [800, 816, "CO"], [820, 831, "WY"], [832, 838, "ID"],
+    [840, 847, "UT"], [850, 865, "AZ"], [870, 884, "NM"], [885, 885, "TX"], [889, 898, "NV"], [900, 961, "CA"], [962, 966, "AP"], [967, 968, "HI"],
+    [969, 969, "GU"], [970, 979, "OR"], [980, 994, "WA"], [995, 999, "AK"]];
+  function stateFromZip(zip) {
+    const m = /^(\d{3})/.exec(String(zip || "").trim()); if (!m) return "";
+    const n = +m[1], hit = ZIP3.find(([a, b]) => n >= a && n <= b);
+    return hit ? hit[2] : "";
+  }
+
+  /* ---------- Medigap birthday / anniversary rules ----------
+     Researched December 2026 from the NAIC state chart (May 2026) and state fact sheets. States change these
+     rules often: the agency can edit this table in Outreach -> Birthday rule. Fields:
+       start: "birthday" (window opens on the birthday), "birth_month" (first day of the birth month),
+              "before" (opens `before` days before the birthday), "anniversary" (policy anniversary)
+       days: total length of the window; switch: what the client can move to; carrier: any | same (current carrier or affiliate)
+       from / until: when the rule applies (YYYY-MM-DD); every: years between windows (1 unless stated) */
+  const BIRTHDAY_RULES = [
+    { state: "CA", start: "birthday", days: 60, switch: "Same or lesser benefits", carrier: "any", note: "At least 60 days starting on the birthday." },
+    { state: "DE", start: "before", before: 30, days: 61, switch: "Same or lesser benefits", carrier: "any", from: "2026-01-01" },
+    { state: "ID", start: "birthday", days: 63, switch: "Same or lesser benefits", carrier: "any" },
+    { state: "IL", start: "birthday", days: 45, switch: "Same or lesser benefits", carrier: "same", ages: [65, 75], note: "Ages 65-75, current carrier or affiliate." },
+    { state: "IN", start: "before", before: 30, days: 61, switch: "Same plan letter", carrier: "any", from: "2026-01-01", note: "One month before to one month after the birthday." },
+    { state: "KY", start: "birthday", days: 60, switch: "Same plan letter", carrier: "any", from: "2024-01-01" },
+    { state: "LA", start: "birthday", days: 63, switch: "Same or lesser benefits", carrier: "same" },
+    { state: "MD", start: "birthday", days: 31, switch: "Same or lesser benefits", carrier: "any", from: "2023-07-01" },
+    { state: "MO", start: "anniversary", before: 30, days: 61, switch: "Same plan", carrier: "any", note: "Anniversary rule: 30 days before to 30 days after the policy anniversary." },
+    { state: "NV", start: "birth_month", days: 60, switch: "Same or lesser benefits", carrier: "any" },
+    { state: "NM", start: "birth_month", days: 60, switch: "Same or lesser benefits", carrier: "any", from: "2027-01-01" },
+    { state: "OK", start: "birthday", days: 60, switch: "Same or lesser benefits", carrier: "any" },
+    { state: "OR", start: "before", before: 30, days: 61, switch: "Same or lesser benefits", carrier: "any" },
+    { state: "UT", start: "birthday", days: 60, switch: "Same or lesser benefits", carrier: "same", from: "2025-07-01", note: "Current insurer's plans only." },
+    { state: "VA", start: "birthday", days: 60, switch: "Same plan letter", carrier: "any", from: "2025-07-01" },
+    { state: "WV", start: "birth_month", days: 60, switch: "Same or lesser benefits", carrier: "same", every: 2, from: "2026-06-11", note: "Policy held at least 24 months; current carrier or affiliate. Every two years." },
+    { state: "WY", start: "birthday", days: 63, switch: "Same or lesser benefits", carrier: "any" },
+  ];
+  // The next (or current) window for a client: { opens, closes, open, rule } or null
+  function birthdayWindow(rule, dob, policyStart, t) {
+    const b = parse(dob), now = today0(t); if (!rule || !b) return null;
+    const anchorIn = (y) => {
+      if (rule.start === "anniversary") { const p = parse(policyStart); return p ? new Date(y, p.getMonth(), p.getDate()) : null; }
+      return new Date(y, b.getMonth(), b.getDate());
+    };
+    for (const y of [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]) {
+      const a = anchorIn(y); if (!a) return null;
+      const opens = rule.start === "birth_month" ? new Date(y, b.getMonth(), 1) : ["before", "anniversary"].includes(rule.start) ? addDays(a, -(rule.before || 0)) : a;
+      const closes = addDays(opens, rule.days - 1);
+      if (closes < now) continue;
+      if (rule.from && iso(closes) < rule.from) continue;
+      if (rule.until && iso(opens) > rule.until) return null;
+      const ag = age(dob, iso(opens));
+      if (rule.ages && (ag < rule.ages[0] || ag > rule.ages[1])) return { opens: iso(opens), closes: iso(closes), open: false, rule, ineligible: `Ages ${rule.ages[0]}-${rule.ages[1]} only` };
+      return { opens: iso(opens), closes: iso(closes), open: opens <= now, daysToOpen: Math.round((opens - now) / 864e5), daysLeft: Math.round((closes - now) / 864e5) + 1, rule };
+    }
+    return null;
+  }
+
+  return { age, eligibilityMonth, windows, flags, soaCheck, mbiValid, mbiFormat, mbiMask, mbiClean, iso, parse, list,
+    ptcStatus, stateFromZip, BIRTHDAY_RULES, birthdayWindow };
 })();
 if (typeof module !== "undefined") module.exports = MEDICARE;

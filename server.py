@@ -29,6 +29,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import outlook_sync
+
 mimetypes.add_type("font/woff2", ".woff2")
 # Windows' registry sometimes maps these wrongly; browsers refuse modules/wasm with the wrong type
 mimetypes.add_type("text/javascript", ".js")
@@ -226,6 +228,128 @@ CREATE INDEX IF NOT EXISTS ix_audit_at ON audit_log(at);
 CREATE INDEX IF NOT EXISTS ix_audit_client ON audit_log(client_id);
 
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+
+-- Agent licensing & certification: state licenses, carrier appointments, AHIP, carrier certifications, E&O
+CREATE TABLE IF NOT EXISTS licenses (
+  id INTEGER PRIMARY KEY,
+  agent TEXT,                           -- agent's name
+  kind TEXT DEFAULT 'state_license',    -- state_license | carrier_appointment | ahip | carrier_cert | eo | other
+  state TEXT, carrier TEXT, number TEXT,
+  plan_year TEXT,                       -- for AHIP / carrier certifications (e.g. 2027)
+  issued TEXT, expires TEXT,
+  status TEXT DEFAULT 'active',         -- active | pending | expired | terminated
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+-- Outreach campaigns (AEP review, birthday rule, custom) and the clients on each
+CREATE TABLE IF NOT EXISTS campaigns (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT DEFAULT 'aep',              -- aep | birthday | custom
+  year TEXT, notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS campaign_members (
+  id INTEGER PRIMARY KEY,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+  policy_id INTEGER REFERENCES policies(id) ON DELETE SET NULL,
+  case_id INTEGER REFERENCES cases(id) ON DELETE SET NULL,
+  status TEXT DEFAULT 'to_contact',     -- to_contact | letter_sent | contacted | booked | reviewed | changed | kept | declined
+  letter_sent_at TEXT, contacted_at TEXT, notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_cm_campaign ON campaign_members(campaign_id);
+
+-- Message templates and every email / text / letter sent to a client
+CREATE TABLE IF NOT EXISTS message_templates (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  channel TEXT DEFAULT 'email',         -- email | text | letter
+  purpose TEXT DEFAULT 'service',       -- service | marketing (marketing adds the TPMO disclaimer and needs permission to contact)
+  subject TEXT, body TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+  case_id INTEGER REFERENCES cases(id) ON DELETE SET NULL,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  channel TEXT, template TEXT, purpose TEXT,
+  subject TEXT, body TEXT, sent_to TEXT, sent_by TEXT,
+  sent_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_messages_client ON messages(client_id);
+
+-- Marketing spend per lead source per month (for cost per enrollment)
+CREATE TABLE IF NOT EXISTS marketing_costs (
+  id INTEGER PRIMARY KEY,
+  source TEXT NOT NULL, month TEXT,     -- 'YYYY-MM'
+  amount_cents INTEGER DEFAULT 0, notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+-- Stored documents: signed SOAs, POA copies, confirmations, creditable coverage letters, call recordings...
+-- The file itself is kept in document_files inside this database, so backups and restores include it.
+CREATE TABLE IF NOT EXISTS documents (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  case_id INTEGER REFERENCES cases(id) ON DELETE SET NULL,
+  activity_id INTEGER REFERENCES activities(id) ON DELETE SET NULL,
+  kind TEXT DEFAULT 'other',            -- soa | poa | enrollment | confirmation | creditable | id_card | recording | baa | training | other
+  name TEXT, mime TEXT, size INTEGER, sha256 TEXT,
+  uploaded_by TEXT, retain_until TEXT, notes TEXT,
+  uploaded_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_docs_client ON documents(client_id);
+CREATE TABLE IF NOT EXISTS document_files (
+  id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  data BLOB
+);
+
+-- Plans from CMS's yearly landscape files (MA / PDP), used to fill in the recommendation table
+CREATE TABLE IF NOT EXISTS plan_catalog (
+  id INTEGER PRIMARY KEY,
+  year TEXT, state TEXT, county TEXT,
+  carrier TEXT, plan_name TEXT, plan_type TEXT,
+  contract_id TEXT, plan_id TEXT, segment_id TEXT,
+  premium TEXT, drug_deductible TEXT, moop TEXT, stars TEXT, snp TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_catalog_place ON plan_catalog(state, county);
+
+-- HIPAA binder: business associate agreements, staff training, incidents / possible breaches
+CREATE TABLE IF NOT EXISTS baas (
+  id INTEGER PRIMARY KEY,
+  vendor TEXT NOT NULL, service TEXT, phi TEXT DEFAULT 'yes',
+  signed TEXT, renews TEXT, contact TEXT, document_id INTEGER, notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS trainings (
+  id INTEGER PRIMARY KEY,
+  person TEXT NOT NULL, course TEXT,    -- HIPAA privacy & security | Fraud, waste & abuse | Cybersecurity | Other
+  completed TEXT, expires TEXT, document_id INTEGER, notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS incidents (
+  id INTEGER PRIMARY KEY,
+  discovered TEXT, occurred TEXT,
+  description TEXT, phi_involved TEXT, individuals INTEGER DEFAULT 0,
+  risk_assessment TEXT, is_breach TEXT DEFAULT 'unknown',  -- unknown | yes | no (low probability of compromise)
+  individuals_notified TEXT, hhs_notified TEXT, media_notified TEXT, carriers_notified TEXT,
+  status TEXT DEFAULT 'open',           -- open | closed
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+-- Outlook / Microsoft 365 calendar: other events in your Outlook calendar, shown as busy time
+CREATE TABLE IF NOT EXISTS outlook_events (
+  id INTEGER PRIMARY KEY,
+  outlook_id TEXT UNIQUE,
+  subject TEXT, start TEXT, "end" TEXT, show_as TEXT, all_day INTEGER DEFAULT 0
+);
+-- Outlook events to remove at the next sync (their appointment was deleted here)
+CREATE TABLE IF NOT EXISTS outlook_deletes (outlook_id TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS ix_cases_client ON cases(client_id);
 CREATE INDEX IF NOT EXISTS ix_policies_client ON policies(client_id);
 CREATE INDEX IF NOT EXISTS ix_intakes_status ON intakes(status);
@@ -233,14 +357,14 @@ CREATE INDEX IF NOT EXISTS ix_intakes_status ON intakes(status);
 
 # Columns the API may write, per table. Anything else is ignored.
 WRITABLE = {
-    "clients": ["name", "kind", "email", "phone", "dob", "address", "zip", "county", "mbi", "part_a_date",
-                "part_b_date", "medicaid", "language", "preferred_contact", "authorized_rep", "ptc_date", "notes"],
+    "clients": ["name", "kind", "email", "phone", "dob", "address", "zip", "county", "state", "mbi", "part_a_date",
+                "part_b_date", "medicaid", "language", "preferred_contact", "authorized_rep", "ptc_date", "lead_source", "notes"],
     "cases": ["title", "kind", "status", "priority", "client_id", "agent", "appointment_at", "appointment_type",
               "soa_signed_at", "soa_products", "soa_method", "election_period", "effective_date", "follow_up",
               "description", "goals", "lost_reason", "completed_at", "outcome"],
     "tasks": ["case_id", "title", "status", "assignee", "due_date", "sort"],
     "activities": ["case_id", "kind", "date", "summary", "direction", "duration_min", "recorded",
-                   "disclaimer_read", "outcome", "next_steps"],
+                   "disclaimer_read", "outcome", "next_steps", "recording_ref"],
     "intakes": ["kind", "status", "name", "email", "phone", "summary", "data", "client_id", "case_id"],
     "policies": ["client_id", "case_id", "carrier", "plan_name", "plan_type", "plan_id", "effective_date",
                  "end_date", "status", "confirmation", "premium", "notes"],
@@ -249,7 +373,20 @@ WRITABLE = {
                         "decision", "decision_notes"],
     "commissions": ["policy_id", "client_id", "carrier", "plan_type", "kind", "year", "expected_cents", "received_cents",
                     "received_date", "status", "statement", "agent", "notes"],
+    "licenses": ["agent", "kind", "state", "carrier", "number", "plan_year", "issued", "expires", "status", "notes"],
+    "campaigns": ["name", "kind", "year", "notes"],
+    "campaign_members": ["campaign_id", "client_id", "policy_id", "case_id", "status", "letter_sent_at", "contacted_at", "notes"],
+    "message_templates": ["name", "channel", "purpose", "subject", "body"],
+    "messages": ["client_id", "case_id", "campaign_id", "channel", "template", "purpose", "subject", "body", "sent_to", "sent_by", "sent_at"],
+    "marketing_costs": ["source", "month", "amount_cents", "notes"],
+    "documents": ["client_id", "case_id", "activity_id", "kind", "name", "retain_until", "notes"],
+    "baas": ["vendor", "service", "phi", "signed", "renews", "contact", "document_id", "notes"],
+    "trainings": ["person", "course", "completed", "expires", "document_id", "notes"],
+    "incidents": ["discovered", "occurred", "description", "phi_involved", "individuals", "risk_assessment", "is_breach",
+                  "individuals_notified", "hhs_notified", "media_notified", "carriers_notified", "status", "notes"],
 }
+# read-only lists the app can GET like the tables above
+READ_ONLY = {"outlook_events": "start", "plan_catalog": "carrier, plan_name"}
 SEARCH_COLS = {
     "clients": ["name", "email", "phone", "zip", "county", "mbi", "notes"],
     "cases": ["title", "description", "goals", "agent", "election_period"],
@@ -259,6 +396,10 @@ SEARCH_COLS = {
     "appointments": ["title", "notes", "room"],
     "recommendations": ["needs", "reason", "plans", "decision_notes"],
     "commissions": ["carrier", "statement", "notes"],
+    "licenses": ["agent", "state", "carrier", "number", "notes"],
+    "messages": ["subject", "body", "template"],
+    "documents": ["name", "notes"],
+    "plan_catalog": ["carrier", "plan_name", "plan_type", "contract_id"],
 }
 ORDER = {
     "clients": "name COLLATE NOCASE",
@@ -270,6 +411,16 @@ ORDER = {
     "appointments": "start IS NULL, start, id",
     "recommendations": "date DESC, id DESC",
     "commissions": "year DESC, id DESC",
+    "licenses": "agent, kind, expires",
+    "campaigns": "id DESC",
+    "campaign_members": "id",
+    "message_templates": "purpose, name",
+    "messages": "sent_at DESC, id DESC",
+    "marketing_costs": "month DESC, source",
+    "documents": "uploaded_at DESC, id DESC",
+    "baas": "vendor",
+    "trainings": "person, course",
+    "incidents": "discovered DESC, id DESC",
 }
 SETTING_KEYS = ("agency_name", "agent_name", "agent_npn", "agency_phone", "agency_email", "states",
                 "tpmo_orgs", "tpmo_plans", "carriers", "seeded",
@@ -278,10 +429,48 @@ SETTING_KEYS = ("agency_name", "agent_name", "agent_npn", "agency_phone", "agenc
                 # commissions: default amounts per plan type (JSON), so expected payments fill in
                 "commission_rates",
                 # security
-                "lock_minutes")
-OWNER_SETTING_KEYS = ("commission_rates", "lock_minutes")
+                "lock_minutes",
+                # lead sources (comma separated), birthday-rule state table (JSON), HIPAA checklist (JSON)
+                "lead_sources", "birthday_rules", "hipaa_checklist",
+                # Outlook / Microsoft 365 calendar sync
+                "outlook_client_id", "outlook_tenant", "outlook_titles", "outlook_days", "outlook_auto")
+OWNER_SETTING_KEYS = ("commission_rates", "lock_minutes", "hipaa_checklist", "outlook_client_id", "outlook_tenant")
 
 INTAKE_KINDS = ("beneficiary", "referral", "service")
+
+# Merge fields: {first_name} {name} {plan_name} {carrier} {plan_year} {agent_name} {agent_npn} {agency_name}
+# {agency_phone} {agency_email} {appointment} {effective_date}. Marketing templates get the TPMO disclaimer added.
+DEFAULT_TEMPLATES = [
+    ("Annual review (AEP) letter", "letter", "marketing", "Your {plan_year} Medicare plan review",
+     "Dear {first_name},\n\nEvery fall your Medicare plan can change its premium, drug list, doctors and costs for the next year. "
+     "Your {carrier} plan ({plan_name}) has sent you an Annual Notice of Change (ANOC) describing what changes on January 1.\n\n"
+     "The Annual Enrollment Period runs October 15 to December 7. I'd be glad to review your plan with you, check that your doctors "
+     "and prescriptions are still covered, and compare it with other plans available in your area. There is no cost for this review.\n\n"
+     "Please call me at {agency_phone} to set up a time.\n\nSincerely,\n{agent_name}\n{agency_name}\nNPN {agent_npn}"),
+    ("Annual review (AEP) email", "email", "marketing", "Time for your {plan_year} Medicare plan review",
+     "Hi {first_name},\n\nYour {carrier} plan ({plan_name}) can change on January 1. During the Annual Enrollment Period "
+     "(October 15 - December 7) I can review your doctors, prescriptions and costs and compare your options at no cost to you.\n\n"
+     "Reply to this email or call {agency_phone} to book a time.\n\n{agent_name}\n{agency_name}"),
+    ("Birthday card / greeting", "letter", "service", "Happy birthday",
+     "Dear {first_name},\n\nWishing you a very happy birthday from all of us at {agency_name}. "
+     "If you ever have a question about your coverage, I'm just a phone call away at {agency_phone}.\n\nWarm regards,\n{agent_name}"),
+    ("Birthday rule: Medigap review", "letter", "marketing", "Your Medicare Supplement birthday window",
+     "Dear {first_name},\n\nIn your state you can change to a Medicare Supplement plan with the same or fewer benefits around your "
+     "birthday each year without health questions. Premiums for your {plan_name} with {carrier} may have gone up since you enrolled, "
+     "so this is a good time to check whether the same coverage is available for less.\n\nCall me at {agency_phone} and I'll compare "
+     "the options for you.\n\n{agent_name}\n{agency_name}"),
+    ("Plan change confirmation", "email", "service", "Your new Medicare plan",
+     "Hi {first_name},\n\nThis confirms your application for {plan_name} with {carrier}, starting {effective_date}. "
+     "You'll receive a welcome kit and member ID card from {carrier} before then. Keep using your current card until it arrives.\n\n"
+     "Questions? Call me at {agency_phone}.\n\n{agent_name}\n{agency_name}"),
+    ("Appointment reminder", "text", "service", "",
+     "Hi {first_name}, this is {agent_name} with {agency_name}. A reminder of our appointment on {appointment}. "
+     "Reply or call {agency_phone} if you need to change it."),
+    ("Scope of Appointment request", "email", "service", "Scope of Appointment for our meeting",
+     "Hi {first_name},\n\nBefore we meet on {appointment}, Medicare asks that you confirm which types of plans you'd like to discuss "
+     "(the Scope of Appointment). I'll send the form separately - please sign it at least 48 hours before our meeting if you can.\n\n"
+     "{agent_name}\n{agency_name}"),
+]
 
 
 def connect():
@@ -297,13 +486,22 @@ def init_db():
     con = connect()
     con.executescript(SCHEMA)
     # migrations for databases created by earlier versions (ALTER TABLE ... ADD COLUMN)
-    for table, col in (("cases", "completed_at"), ("cases", "outcome")):
+    for table, col in (("cases", "completed_at"), ("cases", "outcome"), ("clients", "lead_source"), ("clients", "state"),
+                       ("activities", "recording_ref"), ("appointments", "updated_at"), ("appointments", "outlook_id"),
+                       ("appointments", "outlook_synced"), ("appointments", "outlook_modified")):
         if col not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
     defaults = {"agency_name": "My Medicare Agency", "agent_name": "", "tpmo_orgs": "", "tpmo_plans": "",
                 "carriers": "Aetna, Anthem, Cigna, Humana, Mutual of Omaha, UnitedHealthcare, Wellcare"}
     for k, v in defaults.items():
         con.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, v))
+    con.execute("CREATE TRIGGER IF NOT EXISTS trg_appt_outlook_delete AFTER DELETE ON appointments "
+                "WHEN OLD.outlook_id IS NOT NULL BEGIN INSERT OR IGNORE INTO outlook_deletes VALUES (OLD.outlook_id); END")
+    if not con.execute("SELECT 1 FROM message_templates LIMIT 1").fetchone() and not con.execute(
+            "SELECT 1 FROM settings WHERE key='templates_seeded'").fetchone():
+        for t in DEFAULT_TEMPLATES:
+            con.execute("INSERT INTO message_templates(name,channel,purpose,subject,body) VALUES (?,?,?,?,?)", t)
+        con.execute("INSERT OR REPLACE INTO settings VALUES ('templates_seeded','1')")
     con.commit()
     con.close()
 
@@ -390,7 +588,7 @@ _auth_lock = threading.Lock()
 ROLES = ("owner", "agent", "assistant")
 ROLE_LABEL = {"owner": "Owner / principal", "agent": "Licensed agent", "assistant": "Assistant (unlicensed)"}
 # what each role may NOT do (everything else is allowed)
-OWNER_ONLY = {"users", "audit", "backup", "export", "restore"}
+OWNER_ONLY = {"users", "audit", "backup", "export", "restore", "baas"}
 # Unlicensed staff can book, take intakes and handle service requests, but must not discuss
 # plan specifics, recommend plans, take applications or see commission figures.
 ASSISTANT_BLOCKED = {"recommendations", "commissions"}
@@ -437,7 +635,8 @@ def audit(con, user, action, tbl=None, record_id=None, client_id=None, client_na
                  (detail or "")[:500] or None, ip))
 
 
-CLIENT_TABLES = {"clients", "cases", "tasks", "activities", "intakes", "policies", "appointments", "recommendations", "commissions"}
+CLIENT_TABLES = {"clients", "cases", "tasks", "activities", "intakes", "policies", "appointments", "recommendations", "commissions",
+                 "documents", "messages", "campaign_members"}
 
 
 def record_owner(con, table, rid, row=None):
@@ -619,6 +818,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.check_role(method, parts[1:])
                 if parts[1:3] == ["backup", "raw"] and method == "GET":
                     return self.backup_raw(con)
+                if parts[1] == "documents" and parts[3:4] == ["file"] and method == "GET":
+                    return self.document_file(con, int(parts[2]))
+                if parts[1] == "calendar.ics" and method == "GET":
+                    data = outlook_sync.ics(con, q.get("titles") or outlook_sync._get(con, "outlook_titles") or "initials").encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/calendar; charset=utf-8")
+                    self.send_header("Content-Disposition", 'attachment; filename="argent-intake-schedule.ics"')
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 result = self.api(con, method, parts[1:], q)
                 self.log_access(con, method, parts[1:], result)
                 con.commit()
@@ -907,7 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.global_search(con, q.get("q", ""))
         if head == "settings":
             if method == "GET":
-                return {r["key"]: r["value"] for r in con.execute("SELECT * FROM settings")}
+                return {r["key"]: r["value"] for r in con.execute("SELECT * FROM settings") if not r["key"].startswith("_")}
             if method == "PUT":
                 for k, v in self.read_json().items():
                     if k in SETTING_KEYS:
@@ -931,6 +1142,21 @@ class Handler(BaseHTTPRequestHandler):
             out = {t: rows(con.execute(f"SELECT * FROM {t}")) for t in WRITABLE}
             out["exported_at"] = dt.datetime.now().isoformat()
             return out
+        if head == "documents" and method == "POST" and len(parts) == 1:
+            return self.document_upload(con, self.read_json(limit=60_000_000))
+        if head == "plan_catalog" and parts[1:2] == ["import"] and method == "POST":
+            return self.catalog_import(con, self.read_json(limit=60_000_000))
+        if head == "plan_catalog" and parts[1:2] == ["summary"] and method == "GET":
+            return rows(con.execute("SELECT year, state, COUNT(*) AS plans, COUNT(DISTINCT county) AS counties "
+                                    "FROM plan_catalog GROUP BY year, state ORDER BY year DESC, state"))
+        if head == "plan_catalog" and parts[1:2] == ["clear"] and method == "POST":
+            b = self.read_json()
+            con.execute("DELETE FROM plan_catalog WHERE year=?", (str(b.get("year", "")),))
+            return {"ok": True}
+        if head == "outlook":
+            return self.outlook_api(con, method, parts[1:])
+        if head in READ_ONLY and method == "GET" and len(parts) == 1:
+            return self.read_only_list(con, head, q)
         if head == "t65" and method == "GET":
             return turning_65(con, int(q.get("months", 7)))
         if head == "intakes" and len(parts) == 3 and parts[2] == "convert" and method == "POST":
@@ -961,12 +1187,18 @@ class Handler(BaseHTTPRequestHandler):
             qs = ",".join("?" * len(data))
             cur = con.execute(f"INSERT INTO {table}({cols}) VALUES ({qs})", list(data.values()))
             self.touch(con, table, data)
+            if table == "appointments":
+                con.execute("UPDATE appointments SET updated_at=datetime('now','localtime') WHERE id=?", (cur.lastrowid,))
+                outlook_sync.nudge()
             return dict(con.execute(f"SELECT * FROM {table} WHERE id=?", (cur.lastrowid,)).fetchone())
         if method == "PUT" and len(parts) == 2:
             rid = int(parts[1])
             data = self.clean(table, self.read_json())
             if data:
                 sets = ",".join(f"{c}=?" for c in data)
+                if table == "appointments":
+                    sets += ",updated_at=datetime('now','localtime')"
+                    outlook_sync.nudge()
                 if table == "cases":
                     sets += ",updated_at=datetime('now','localtime')"
                     # keep the completion date in step with the status (board drags, the stepper, Edit...)
@@ -983,11 +1215,134 @@ class Handler(BaseHTTPRequestHandler):
             rid = int(parts[1])
             row = con.execute(f"SELECT * FROM {table} WHERE id=?", (rid,)).fetchone()
             self._deleted_row = dict(row) if row else None
+            if table == "documents" and row and (row["retain_until"] or "") > dt.date.today().isoformat():
+                if q.get("force") != "1" or (self.user and self.user["role"] != "owner"):
+                    raise ApiError(409, f"This document must be kept until {row['retain_until']}. "
+                                        "Only the agency owner can delete it early.")
             con.execute(f"DELETE FROM {table} WHERE id=?", (rid,))
+            if table == "appointments":
+                outlook_sync.nudge()
             if row:
                 self.touch(con, table, dict(row))
             return {"ok": True}
         raise ApiError(405, "Method not allowed")
+
+    # ---------- documents (kept inside the database, so backups include them) ----------
+    DOC_MAX = 40 * 1024 * 1024
+
+    def document_upload(self, con, b):
+        try:
+            data = base64.b64decode(b.get("data") or "", validate=True)
+        except ValueError:
+            raise ApiError(400, "The file couldn't be read")
+        if not data:
+            raise ApiError(400, "The file is empty")
+        if len(data) > self.DOC_MAX:
+            raise ApiError(413, "Files up to 40 MB can be stored. For long call recordings, save a link to your recording system instead.")
+        name = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "_", (b.get("name") or "document").strip())[:150] or "document"
+        meta = self.clean("documents", b)
+        meta.setdefault("retain_until", "")
+        if not meta["retain_until"]:
+            d = dt.date.today()
+            meta["retain_until"] = d.replace(year=d.year + 10).isoformat() if not (d.month == 2 and d.day == 29) else f"{d.year + 10}-02-28"
+        meta.update(name=name, mime=(b.get("mime") or mimetypes.guess_type(name)[0] or "application/octet-stream")[:100],
+                    size=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                    uploaded_by=(self.user or {}).get("name") or "")
+        cols = list(meta)
+        cur = con.execute(f"INSERT INTO documents({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [meta[c] for c in cols])
+        con.execute("INSERT INTO document_files(id, data) VALUES (?,?)", (cur.lastrowid, sqlite3.Binary(data)))
+        return dict(con.execute("SELECT * FROM documents WHERE id=?", (cur.lastrowid,)).fetchone())
+
+    def document_file(self, con, did):
+        try:
+            d = con.execute("SELECT * FROM documents WHERE id=?", (did,)).fetchone()
+            f = con.execute("SELECT data FROM document_files WHERE id=?", (did,)).fetchone()
+            if not d or not f:
+                raise ApiError(404, "Document not found")
+            cid, cname = record_owner(con, "documents", did, dict(d))
+            audit(con, self.user, "view", "documents", did, cid, cname, f"Opened file: {d['name']}", self.client_address[0])
+            con.commit()
+        finally:
+            con.close()
+        data = bytes(f["data"])
+        safe = re.sub(r'[^A-Za-z0-9._ -]', "_", d["name"])
+        self.send_response(200)
+        self.send_header("Content-Type", d["mime"] or "application/octet-stream")
+        self.send_header("Content-Disposition", f'{"inline" if self.path.endswith("inline=1") else "attachment"}; filename="{safe}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "sandbox")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ---------- CMS plan data (landscape files), mapped in the browser ----------
+    CATALOG_COLS = ("year", "state", "county", "carrier", "plan_name", "plan_type", "contract_id", "plan_id", "segment_id",
+                    "premium", "drug_deductible", "moop", "stars", "snp")
+
+    def catalog_import(self, con, b):
+        year = str(b.get("year") or "").strip()
+        if not re.match(r"^20\d\d$", year):
+            raise ApiError(400, "Choose the plan year")
+        items = b.get("rows") or []
+        if b.get("replace"):
+            states = sorted({(x.get("state") or "").upper() for x in items})
+            con.executemany("DELETE FROM plan_catalog WHERE year=? AND state=?", [(year, st) for st in states])
+        vals = []
+        for x in items[:50000]:
+            x = dict(x, year=year, state=(x.get("state") or "").upper()[:2])
+            vals.append([str(x.get(c) if x.get(c) is not None else "")[:200] for c in self.CATALOG_COLS])
+        con.executemany(f"INSERT INTO plan_catalog({','.join(self.CATALOG_COLS)}) VALUES ({','.join('?' * len(self.CATALOG_COLS))})", vals)
+        return {"added": len(vals)}
+
+    def read_only_list(self, con, table, q):
+        where, args = [], []
+        if table == "outlook_events":
+            if q.get("from"):
+                where.append('"end" > ?'); args.append(q["from"])
+            if q.get("to"):
+                where.append("start < ?"); args.append(q["to"])
+        if table == "plan_catalog":
+            for k in ("year", "state", "plan_type"):
+                if q.get(k):
+                    where.append(f"{k}=?"); args.append(q[k])
+            if q.get("county"):
+                where.append("(LOWER(county)=LOWER(?) OR county='')"); args.append(q["county"])
+            for word in (q.get("q") or "").split():
+                where.append("(" + " OR ".join(f"{c} LIKE ?" for c in SEARCH_COLS["plan_catalog"]) + ")")
+                args += [f"%{word}%"] * len(SEARCH_COLS["plan_catalog"])
+        sql = f"SELECT * FROM {table}" + (" WHERE " + " AND ".join(where) if where else "")
+        sql += f" ORDER BY {READ_ONLY[table]} LIMIT {min(int(q.get('limit', 500)), 5000)}"
+        return rows(con.execute(sql, args))
+
+    # ---------- Outlook / Microsoft 365 ----------
+    def outlook_api(self, con, method, parts):
+        action = parts[0] if parts else "status"
+        owner_ok = not self.user or self.user["role"] == "owner"
+        try:
+            if action == "status" and method == "GET":
+                return outlook_sync.status(con)
+            if action == "sync" and method == "POST":
+                try:
+                    out = outlook_sync.sync(con)
+                except outlook_sync.SyncError as e:
+                    con.rollback()
+                    outlook_sync._set(con, "_outlook_error", str(e))
+                    con.commit()
+                    raise
+                return dict(out, status=outlook_sync.status(con))
+            if not owner_ok:
+                raise ApiError(403, "Only the agency owner can connect or disconnect Outlook")
+            if action == "connect" and method == "POST":
+                return outlook_sync.start_sign_in(con)
+            if action == "poll" and method == "POST":
+                return outlook_sync.poll_sign_in(con)
+            if action == "disconnect" and method == "POST":
+                audit(con, self.user, "settings", detail="Outlook calendar disconnected", ip=self.client_address[0])
+                return outlook_sync.disconnect(con)
+        except outlook_sync.SyncError as e:
+            raise ApiError(502, str(e))
+        raise ApiError(404, "Not found")
 
     def users_api(self, con, method, parts, q):
         ip = self.client_address[0]
@@ -1086,7 +1441,7 @@ class Handler(BaseHTTPRequestHandler):
                 like = f"%{word}%"
                 where.append("(" + " OR ".join(f"{alias}{c} LIKE ?" for c in SEARCH_COLS[table]) + ")")
                 args += [like] * len(SEARCH_COLS[table])
-        for key in ("status", "kind", "case_id", "client_id", "plan_type", "priority"):
+        for key in ("status", "kind", "case_id", "client_id", "plan_type", "priority", "campaign_id", "activity_id"):
             if key in q and q[key] != "" and key in WRITABLE[table]:
                 where.append(f"{alias}{key}=?")
                 args.append(q[key])
@@ -1124,6 +1479,7 @@ class Handler(BaseHTTPRequestHandler):
         c["intakes"] = rows(con.execute("SELECT * FROM intakes WHERE case_id=?", (cid,)))
         c["policies"] = rows(con.execute("SELECT * FROM policies WHERE case_id=? ORDER BY id DESC", (cid,)))
         c["recommendations"] = rows(con.execute("SELECT * FROM recommendations WHERE case_id=? ORDER BY date DESC, id DESC", (cid,)))
+        c["documents"] = rows(con.execute("SELECT * FROM documents WHERE case_id=? ORDER BY uploaded_at DESC, id DESC", (cid,)))
         if self.user and self.user["role"] == "assistant":
             c["recommendations"] = []
             c["recs_hidden"] = True
@@ -1141,6 +1497,8 @@ class Handler(BaseHTTPRequestHandler):
         if not c:
             raise ApiError(404, "Not found")
         c = dict(c)
+        c["documents"] = rows(con.execute("SELECT * FROM documents WHERE client_id=? ORDER BY uploaded_at DESC, id DESC", (cid,)))
+        c["messages"] = rows(con.execute("SELECT * FROM messages WHERE client_id=? ORDER BY sent_at DESC, id DESC LIMIT 100", (cid,)))
         c["cases"] = rows(con.execute("SELECT * FROM cases WHERE client_id=? ORDER BY updated_at DESC", (cid,)))
         c["intakes"] = rows(con.execute("SELECT * FROM intakes WHERE client_id=? ORDER BY submitted_at DESC", (cid,)))
         c["policies"] = rows(con.execute("SELECT * FROM policies WHERE client_id=? ORDER BY effective_date DESC", (cid,)))
@@ -1225,6 +1583,14 @@ class Handler(BaseHTTPRequestHandler):
                  it["submitted_at"][:10] if ptc else "",
                  f"Created from intake #{iid}" + (f" (referred by {it['name']})" if bname else "")))
             client_id = cur.lastrowid
+            # where the lead came from (for Outreach -> Lead sources)
+            src = (answers.get("how_heard") or "").strip()
+            if it["kind"] == "referral":
+                src = "Referral: " + (answers.get("referrer_org") or answers.get("referrer_relationship") or it["name"] or "").strip()
+            elif answers.get("import_source") and not src:
+                src = ""
+            if src:
+                con.execute("UPDATE clients SET lead_source=? WHERE id=?", (src[:120], client_id))
         kind = body.get("kind") or self.case_kind_for(it, answers)
         if kind not in self.STARTER:
             kind = "plan_change"
@@ -1373,6 +1739,7 @@ def main():
 
     init_db()
     daily_backup()
+    outlook_sync.start_background(connect)
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     try:
         httpd = ThreadingHTTPServer((host, args.port), Handler)

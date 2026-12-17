@@ -1159,3 +1159,31 @@ body.locked { overflow: hidden; }
 .modal .t-plans td:nth-child(2) { min-width: 190px; } .modal .t-plans td:nth-child(3) { min-width: 92px; } .modal .t-plans td:nth-child(8) { min-width: 130px; }
 .t-plans tr.rec-pick td { background: var(--jade-soft); }
 .t-plans .est { font-weight: 600; white-space: nowrap; }
+
+/* ---------- Outlook busy time on the schedule ---------- */
+.obusy { position: absolute; left: 2px; right: 2px; border-radius: 6px; z-index: 0; pointer-events: auto; overflow: hidden;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink-3) 14%, transparent) 0 6px, color-mix(in srgb, var(--ink-3) 6%, transparent) 6px 12px);
+  border: 1px dashed color-mix(in srgb, var(--ink-3) 45%, transparent); }
+.obusy span { display: block; font-size: 11px; color: var(--ink-2); padding: 2px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg-col .appt { z-index: 1; }
+.dev-code { font: 700 28px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 3px; text-align: center; padding: 12px; margin: 8px 0 14px;
+  border: 1px dashed var(--line-2); border-radius: 10px; background: var(--panel-2, transparent); user-select: all; }
+.setup-steps { padding-left: 20px; margin: 8px 0; } .setup-steps li { margin-bottom: 4px; }
+.notebox.warn { background: var(--warn-soft); border-color: var(--caution-line); color: var(--caution-ink); }
+
+/* ---------- licensing, HIPAA binder, documents ---------- */
+.t-ready td.ok { color: var(--jade); font-weight: 700; text-align: center; }
+.t-ready td.no { color: var(--warn); text-align: center; }
+.t-ready th:not(:first-child) { text-align: center; }
+.inc { border-top: 1px solid var(--line); padding: 10px 0; } .inc:first-of-type { border-top: 0; }
+.inc .list { margin-top: 6px; }
+.doc-ic { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; font-size: 10px; font-weight: 700; flex: none;
+  background: var(--blue-soft); color: var(--blue); }
+.doc-list li { align-items: center; }
+.rec-ref { margin-top: 4px; } .rec-ref a { margin-right: 8px; }
+.cp-list { max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.cp-list .tbl { margin: 0; }
+.t-camp select { padding: 4px 6px; font-size: 13px; }
+.list.wrap li { flex-wrap: wrap; }
+.form label.chk-inline { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 500; }
+.form label.chk-inline input { width: auto; margin: 0; }

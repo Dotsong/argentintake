@@ -5,7 +5,7 @@
    The API below mirrors server.py; keep the two in step. */
 importScripts("/vendor/sql-wasm.js", "/medicare.js");
 
-const DEMO_VERSION = "2fdc40c1a818";
+const DEMO_VERSION = "f140c159b3d7";
 const IDB_NAME = "argentintake-demo", IDB_STORE = "kv";
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -57,6 +57,13 @@ const SHIFT = {
   policies: { month: ["effective_date", "end_date"], stamp: ["created_at"] },
   recommendations: { date: ["date"], stamp: ["created_at"] },
   commissions: { date: ["received_date"], stamp: ["created_at"] },
+  licenses: { date: ["issued", "expires"], stamp: ["created_at"] },
+  campaign_members: { date: ["letter_sent_at", "contacted_at"], stamp: ["created_at"] },
+  messages: { stamp: ["sent_at"] },
+  documents: { date: ["retain_until"], stamp: ["uploaded_at"] },
+  baas: { date: ["signed", "renews"], stamp: ["created_at"] },
+  trainings: { date: ["completed", "expires"], stamp: ["created_at"] },
+  incidents: { date: ["discovered", "occurred", "individuals_notified", "hhs_notified", "media_notified", "carriers_notified"], stamp: ["created_at"] },
 };
 const isoDay = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 function shiftValue(v, days) {
@@ -82,9 +89,18 @@ async function freshDb() {
       // Plan dates start on the 1st of a month: keep them on a 1st
       for (const c of kinds.month || []) db.run(`UPDATE ${t} SET ${c}=CASE WHEN substr(${c},9,2)='01' THEN date(${c}, ?, '+15 days', 'start of month') ELSE date(${c}, ?) END WHERE ${c} IS NOT NULL AND ${c}!=''`, [s, s]);
     }
-    // commission plan years follow the calendar year
+    // commission plan years, certification years and campaign years follow the calendar year
     const dy = new Date().getFullYear() - +base.slice(0, 4);
-    if (dy) db.run("UPDATE commissions SET year=year+? WHERE year IS NOT NULL", [dy]);
+    if (dy) {
+      db.run("UPDATE commissions SET year=year+? WHERE year IS NOT NULL", [dy]);
+      db.run("UPDATE licenses SET plan_year=CAST(plan_year AS INTEGER)+? WHERE plan_year GLOB '20[0-9][0-9]'", [dy]);
+      db.run("UPDATE campaigns SET year=CAST(year AS INTEGER)+?, name=REPLACE(name, year, CAST(year AS INTEGER)+?) WHERE year GLOB '20[0-9][0-9]'", [dy, dy]);
+    }
+    // marketing spend months
+    db.run("UPDATE marketing_costs SET month=strftime('%Y-%m', month || '-15', ?) WHERE month GLOB '20[0-9][0-9]-[0-9][0-9]'", [s]);
+    // HIPAA checklist dates (JSON in settings)
+    const chk = one(db, "SELECT value FROM settings WHERE key='hipaa_checklist'");
+    if (chk) { try { const j = JSON.parse(chk); for (const k of Object.keys(j)) if (j[k] && j[k].done) j[k].done = shiftValue(j[k].done, days); db.run("UPDATE settings SET value=? WHERE key='hipaa_checklist'", [JSON.stringify(j)]); } catch (e) {} }
     // Dates inside the intake answers (birth dates, coverage end dates, move dates, SOA dates)
     for (const r of all(db, "SELECT id, data FROM intakes")) {
       let a; try { a = JSON.parse(r.data || "{}"); } catch (e) { continue; }
@@ -120,30 +136,47 @@ class ApiError extends Error { constructor(code, msg) { super(msg); this.code = 
 
 /* ---------------- same rules as server.py ---------------- */
 const WRITABLE = {
-  clients: ["name", "kind", "email", "phone", "dob", "address", "zip", "county", "mbi", "part_a_date", "part_b_date", "medicaid", "language",
-    "preferred_contact", "authorized_rep", "ptc_date", "notes"],
+  clients: ["name", "kind", "email", "phone", "dob", "address", "zip", "county", "state", "mbi", "part_a_date", "part_b_date", "medicaid", "language",
+    "preferred_contact", "authorized_rep", "ptc_date", "lead_source", "notes"],
   cases: ["title", "kind", "status", "priority", "client_id", "agent", "appointment_at", "appointment_type", "soa_signed_at", "soa_products",
     "soa_method", "election_period", "effective_date", "follow_up", "description", "goals", "lost_reason", "completed_at", "outcome"],
   tasks: ["case_id", "title", "status", "assignee", "due_date", "sort"],
-  activities: ["case_id", "kind", "date", "summary", "direction", "duration_min", "recorded", "disclaimer_read", "outcome", "next_steps"],
+  activities: ["case_id", "kind", "date", "summary", "direction", "duration_min", "recorded", "disclaimer_read", "outcome", "next_steps", "recording_ref"],
   intakes: ["kind", "status", "name", "email", "phone", "summary", "data", "client_id", "case_id"],
   policies: ["client_id", "case_id", "carrier", "plan_name", "plan_type", "plan_id", "effective_date", "end_date", "status", "confirmation", "premium", "notes"],
   appointments: ["client_id", "case_id", "title", "kind", "status", "start", "end", "duration", "room", "notes"],
   recommendations: ["case_id", "date", "agent", "needs", "current_review", "plans", "recommended", "reason", "decision", "decision_notes"],
   commissions: ["policy_id", "client_id", "carrier", "plan_type", "kind", "year", "expected_cents", "received_cents", "received_date", "status",
     "statement", "agent", "notes"],
+  licenses: ["agent", "kind", "state", "carrier", "number", "plan_year", "issued", "expires", "status", "notes"],
+  campaigns: ["name", "kind", "year", "notes"],
+  campaign_members: ["campaign_id", "client_id", "policy_id", "case_id", "status", "letter_sent_at", "contacted_at", "notes"],
+  message_templates: ["name", "channel", "purpose", "subject", "body"],
+  messages: ["client_id", "case_id", "campaign_id", "channel", "template", "purpose", "subject", "body", "sent_to", "sent_by", "sent_at"],
+  marketing_costs: ["source", "month", "amount_cents", "notes"],
+  documents: ["client_id", "case_id", "activity_id", "kind", "name", "retain_until", "notes"],
+  baas: ["vendor", "service", "phi", "signed", "renews", "contact", "document_id", "notes"],
+  trainings: ["person", "course", "completed", "expires", "document_id", "notes"],
+  incidents: ["discovered", "occurred", "description", "phi_involved", "individuals", "risk_assessment", "is_breach",
+    "individuals_notified", "hhs_notified", "media_notified", "carriers_notified", "status", "notes"],
 };
+const READ_ONLY = { outlook_events: "start", plan_catalog: "carrier, plan_name" };
 const SEARCH_COLS = {
   clients: ["name", "email", "phone", "zip", "county", "mbi", "notes"], cases: ["title", "description", "goals", "agent", "election_period"],
   intakes: ["name", "email", "phone", "summary", "data"], policies: ["carrier", "plan_name", "plan_id", "confirmation", "notes"],
   activities: ["summary", "outcome", "next_steps"], appointments: ["title", "notes", "room"],
   recommendations: ["needs", "reason", "plans", "decision_notes"], commissions: ["carrier", "statement", "notes"],
+  licenses: ["agent", "state", "carrier", "number", "notes"], messages: ["subject", "body", "template"], documents: ["name", "notes"],
+  plan_catalog: ["carrier", "plan_name", "plan_type", "contract_id"],
 };
 const ORDER = { clients: "name COLLATE NOCASE", cases: "updated_at DESC", tasks: "status='done', sort, id", activities: "date DESC, id DESC",
   intakes: "submitted_at DESC", policies: "effective_date DESC, id DESC", appointments: "start IS NULL, start, id",
-  recommendations: "date DESC, id DESC", commissions: "year DESC, id DESC" };
+  recommendations: "date DESC, id DESC", commissions: "year DESC, id DESC", licenses: "agent, kind, expires", campaigns: "id DESC",
+  campaign_members: "id", message_templates: "purpose, name", messages: "sent_at DESC, id DESC", marketing_costs: "month DESC, source",
+  documents: "uploaded_at DESC, id DESC", baas: "vendor", trainings: "person, course", incidents: "discovered DESC, id DESC" };
 const SETTING_KEYS = ["agency_name", "agent_name", "agent_npn", "agency_phone", "agency_email", "states", "tpmo_orgs", "tpmo_plans", "carriers", "seeded",
-  "sched_hours", "sched_slot", "sched_days", "sched_rooms", "sched_durations", "commission_rates", "lock_minutes"];
+  "sched_hours", "sched_slot", "sched_days", "sched_rooms", "sched_durations", "commission_rates", "lock_minutes",
+  "lead_sources", "birthday_rules", "hipaa_checklist", "outlook_client_id", "outlook_tenant", "outlook_titles", "outlook_days", "outlook_auto"];
 const INTAKE_KINDS = ["beneficiary", "referral", "service"];
 
 function clean(table, body) {
@@ -171,7 +204,7 @@ function listRows(db, table, q) {
     where.push("(" + SEARCH_COLS[table].map((c) => `${alias}${c} LIKE ?`).join(" OR ") + ")");
     SEARCH_COLS[table].forEach(() => args.push(`%${word}%`));
   }
-  for (const key of ["status", "kind", "case_id", "client_id", "plan_type", "priority"])
+  for (const key of ["status", "kind", "case_id", "client_id", "plan_type", "priority", "campaign_id", "activity_id"])
     if (q[key] !== undefined && q[key] !== "" && WRITABLE[table].includes(key)) { where.push(`${alias}${key}=?`); args.push(q[key]); }
   let sql = `SELECT * FROM ${table}`, order = ORDER[table];
   if (table === "cases") {
@@ -204,6 +237,7 @@ function caseDetail(db, cid) {
   c.intakes = all(db, "SELECT * FROM intakes WHERE case_id=?", [cid]);
   c.policies = all(db, "SELECT * FROM policies WHERE case_id=? ORDER BY id DESC", [cid]);
   c.recommendations = all(db, "SELECT * FROM recommendations WHERE case_id=? ORDER BY date DESC, id DESC", [cid]);
+  c.documents = all(db, "SELECT * FROM documents WHERE case_id=? ORDER BY uploaded_at DESC, id DESC", [cid]);
   c.client = null;
   if (c.client_id) {
     c.client = get(db, "SELECT * FROM clients WHERE id=?", [c.client_id]);
@@ -217,6 +251,8 @@ function clientDetail(db, cid) {
   c.cases = all(db, "SELECT * FROM cases WHERE client_id=? ORDER BY updated_at DESC", [cid]);
   c.intakes = all(db, "SELECT * FROM intakes WHERE client_id=? ORDER BY submitted_at DESC", [cid]);
   c.policies = all(db, "SELECT * FROM policies WHERE client_id=? ORDER BY effective_date DESC", [cid]);
+  c.documents = all(db, "SELECT * FROM documents WHERE client_id=? ORDER BY uploaded_at DESC, id DESC", [cid]);
+  c.messages = all(db, "SELECT * FROM messages WHERE client_id=? ORDER BY sent_at DESC, id DESC LIMIT 100", [cid]);
   return c;
 }
 
@@ -394,7 +430,7 @@ function api(db, method, parts, q, body) {
     return out;
   }
   if (head === "settings") {
-    if (method === "GET") return Object.fromEntries(all(db, "SELECT * FROM settings").map((r) => [r.key, r.value]));
+    if (method === "GET") return Object.fromEntries(all(db, "SELECT * FROM settings").filter((r) => !r.key.startsWith("_")).map((r) => [r.key, r.value]));
     if (method === "PUT") {
       for (const [k, v] of Object.entries(body)) if (SETTING_KEYS.includes(k)) db.run("INSERT OR REPLACE INTO settings VALUES (?,?)", [k, String(v)]);
       return { ok: true };
@@ -417,6 +453,54 @@ function api(db, method, parts, q, body) {
     out.exported_at = new Date().toISOString(); return out;
   }
   if (head === "t65" && method === "GET") return turning65(db, +(q.months || 7));
+  // documents: the file is kept in document_files, like the desktop app
+  if (head === "documents" && method === "POST" && parts.length === 1) {
+    const bin = atob(body.data || ""), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (!bytes.length) throw new ApiError(400, "The file is empty");
+    if (bytes.length > 10 * 1048576) throw new ApiError(413, "The online demo keeps files up to 10 MB (the desktop app: 40 MB).");
+    const d = clean("documents", body);
+    if (!d.retain_until) { const x = new Date(); x.setFullYear(x.getFullYear() + 10); d.retain_until = isoDay(x); }
+    const name = String(body.name || "document").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 150);
+    const cols = [...Object.keys(d), "name", "mime", "size", "uploaded_by", "uploaded_at"];
+    const id = run(db, `INSERT INTO documents(${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
+      [...Object.values(d), name, String(body.mime || "application/octet-stream").slice(0, 100), bytes.length, "", nowStamp()]);
+    db.run("INSERT INTO document_files(id, data) VALUES (?,?)", [id, bytes]);
+    return created(get(db, "SELECT * FROM documents WHERE id=?", [id]));
+  }
+  if (head === "documents" && method === "DELETE" && parts.length === 2) {
+    const row = get(db, "SELECT * FROM documents WHERE id=?", [+parts[1]]);
+    if (row && (row.retain_until || "") > isoDay(new Date()) && q.force !== "1")
+      throw new ApiError(409, `This document must be kept until ${row.retain_until}. Only the agency owner can delete it early.`);
+    db.run("DELETE FROM document_files WHERE id=?", [+parts[1]]);
+    db.run("DELETE FROM documents WHERE id=?", [+parts[1]]);
+    return { ok: true };
+  }
+  // CMS plan data
+  if (head === "plan_catalog" && parts[1] === "summary") return all(db, "SELECT year, state, COUNT(*) AS plans, COUNT(DISTINCT county) AS counties FROM plan_catalog GROUP BY year, state ORDER BY year DESC, state");
+  if (head === "plan_catalog" && parts[1] === "clear" && method === "POST") { db.run("DELETE FROM plan_catalog WHERE year=?", [String(body.year || "")]); return { ok: true }; }
+  if (head === "plan_catalog" && parts[1] === "import" && method === "POST") {
+    const year = String(body.year || "").trim(); if (!/^20\d\d$/.test(year)) throw new ApiError(400, "Choose the plan year");
+    const rows = (body.rows || []).slice(0, 50000);
+    if (body.replace) for (const st of [...new Set(rows.map((x) => String(x.state || "").toUpperCase()))]) db.run("DELETE FROM plan_catalog WHERE year=? AND state=?", [year, st]);
+    const C = ["year", "state", "county", "carrier", "plan_name", "plan_type", "contract_id", "plan_id", "segment_id", "premium", "drug_deductible", "moop", "stars", "snp"];
+    const stmt = db.prepare(`INSERT INTO plan_catalog(${C.join(",")}) VALUES (${C.map(() => "?").join(",")})`);
+    for (const x of rows) stmt.run(C.map((c) => c === "year" ? year : c === "state" ? String(x.state || "").toUpperCase().slice(0, 2) : String(x[c] ?? "").slice(0, 200)));
+    stmt.free();
+    return created({ added: rows.length });
+  }
+  if (READ_ONLY[head] && method === "GET" && parts.length === 1) {
+    const where = [], args = [];
+    if (head === "outlook_events") return [];
+    for (const k of ["year", "state", "plan_type"]) if (q[k]) { where.push(`${k}=?`); args.push(q[k]); }
+    if (q.county) { where.push("(LOWER(county)=LOWER(?) OR county='')"); args.push(q.county); }
+    for (const w of (q.q || "").split(/\s+/).filter(Boolean)) { where.push("(" + SEARCH_COLS.plan_catalog.map((c) => `${c} LIKE ?`).join(" OR ") + ")"); SEARCH_COLS.plan_catalog.forEach(() => args.push(`%${w}%`)); }
+    return all(db, `SELECT * FROM ${head}${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY ${READ_ONLY[head]} LIMIT ${Math.min(+q.limit || 500, 5000)}`, args);
+  }
+  // Outlook sync needs the desktop app (it signs in to Microsoft from your computer)
+  if (head === "outlook") {
+    if (parts[1] === "status") return { connected: false, demo: true, client_id_set: false, busy_events: 0, linked: 0, last_result: {} };
+    throw new ApiError(403, "Outlook sync works in the desktop app. The online demo can't connect to Microsoft accounts.");
+  }
   if (head === "intakes" && parts.length === 3 && parts[2] === "convert" && method === "POST") return created(convertIntake(db, +parts[1], body));
   if (head === "cases" && parts.length === 2 && method === "GET") return caseDetail(db, +parts[1]);
   if (head === "cases" && parts.length === 3 && parts[2] === "enroll" && method === "POST") return created(recordEnrollment(db, +parts[1], body));
@@ -430,7 +514,7 @@ function api(db, method, parts, q, body) {
   if (method === "POST" && parts.length === 1) {
     const d = clean(table, body), cols = Object.keys(d);
     if (!cols.length) throw new ApiError(400, "Nothing to save");
-    const stampCols = { clients: ["created_at"], cases: ["created_at", "updated_at"], intakes: ["submitted_at"] }[table] || [];
+    const stampCols = { clients: ["created_at"], cases: ["created_at", "updated_at"], intakes: ["submitted_at"], appointments: ["updated_at"], messages: ["sent_at"] }[table] || [];
     const extra = stampCols.filter((c) => !cols.includes(c));
     const id = run(db, `INSERT INTO ${table}(${[...cols, ...extra].join(",")}) VALUES (${[...cols, ...extra].map(() => "?").join(",")})`,
       [...Object.values(d), ...extra.map(nowStamp)]);
@@ -442,6 +526,7 @@ function api(db, method, parts, q, body) {
     if (cols.length) {
       const vals = Object.values(d);
       let sets = cols.map((c) => `${c}=?`).join(",");
+      if (table === "appointments") { sets += ",updated_at=?"; vals.push(nowStamp()); }
       if (table === "cases") {
         sets += ",updated_at=?"; vals.push(nowStamp());
         if ("status" in d && !("completed_at" in d))
@@ -480,6 +565,26 @@ async function handle(request) {
   if (parts[0] === "backup" && parts[1] === "raw" && method === "GET") {
     const db = await getDb();
     return new Response(db.export(), { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" } });
+  }
+  if (parts[0] === "documents" && parts[2] === "file" && method === "GET") {
+    const db = await getDb();
+    const d = get(db, "SELECT * FROM documents WHERE id=?", [+parts[1]]), f = get(db, "SELECT data FROM document_files WHERE id=?", [+parts[1]]);
+    if (!d || !f) return jsonResp({ error: "Document not found" }, 404);
+    const safe = String(d.name).replace(/[^A-Za-z0-9._ -]/g, "_");
+    return new Response(f.data, { headers: { "Content-Type": d.mime || "application/octet-stream", "Content-Disposition": `${url.searchParams.get("inline") ? "inline" : "attachment"}; filename="${safe}"`,
+      "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Cache-Control": "no-store" } });
+  }
+  if (parts[0] === "calendar.ics" && method === "GET") {
+    const db = await getDb();
+    const rows = all(db, "SELECT a.*, cl.name AS client_name FROM appointments a LEFT JOIN clients cl ON cl.id=a.client_id WHERE a.start >= ? AND a.status IN ('scheduled','confirmed','checked_in','completed','no_show') ORDER BY a.start", [isoDay(new Date(Date.now() - 30 * 864e5))]);
+    const z = (v) => new Date(v).toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+    const esc = (t) => String(t || "").replace(/\\/g, "\\\\").replace(/[;,]/g, (m) => "\\" + m).replace(/\n/g, "\\n");
+    const initials = (n) => n.split(/[\s-]+/).filter((w) => /^[A-Za-z]/.test(w)).map((w) => w[0].toUpperCase()).join(".") + ".";
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Argent Intake//Schedule//EN", "X-WR-CALNAME:Argent Intake"];
+    for (const a of rows) lines.push("BEGIN:VEVENT", `UID:argent-appt-${a.id}@argentintake`, `DTSTAMP:${z(new Date())}`, `DTSTART:${z(a.start)}`, `DTEND:${z(a.end || a.start)}`,
+      `SUMMARY:${esc(a.client_name ? `${initials(a.client_name)} - ${a.kind.replace(/_/g, " ")}` : a.title || a.kind)}`, `LOCATION:${esc(a.room)}`, "END:VEVENT");
+    lines.push("END:VCALENDAR");
+    return new Response(lines.join("\r\n") + "\r\n", { headers: { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'attachment; filename="argent-intake-schedule.ics"' } });
   }
   if (parts[0] === "demo" && parts[1] === "reset" && method === "POST") {
     DB = null; try { await kv("del", "db"); } catch (e) {} await getDb(); return jsonResp({ ok: true });

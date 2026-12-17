@@ -65,12 +65,33 @@ Commissions        What each plan should pay and what carriers paid, by plan yea
                    application adds the expected amount. Shows what's
                    outstanding, possible chargebacks (plans that ended within 3
                    months) and active plans with nothing recorded. CSV export.
-Compliance checks  Upcoming appointments without a Scope of Appointment 48 hours
-                   ahead, calls not marked recorded or without the disclaimer,
-                   prospects without permission to contact, applications without
-                   an election period or without a recorded recommendation, and
+Outreach           Annual review (AEP): build this year's review list from every
+                   client with a Medicare Advantage or Part D plan, print letters
+                   or email, book reviews and track who changed or kept their
+                   plan. Birthday rule: Medigap clients in states where they can
+                   switch around their birthday, with the dates. Messages: email,
+                   text and letter templates (the TPMO disclaimer is added to
+                   marketing). Lead sources: where clients come from, what that
+                   marketing cost, and cost per enrollment.
+Compliance         Checks: SOAs, unrecorded calls, recordings not saved,
+                   permission to contact missing or older than 12 months,
+                   applications missing an election period or recommendation,
                    Medicare numbers in the wrong format.
-Settings           Agency details, schedule settings, logins and backups.
+                   Licensing & certifications: each agent's state licenses,
+                   carrier appointments, AHIP and carrier certifications and E&O,
+                   with expiry warnings. "Record application" warns if the
+                   agent isn't set up for that carrier, state or plan year.
+                   HIPAA binder: yearly checklist, business associate agreements,
+                   staff training, and an incident log with the notification
+                   deadlines worked out.
+Documents          On each client and case: "+ Add" stores signed SOAs, POA papers,
+                   confirmations, creditable coverage letters and call recordings
+                   (up to 40 MB each) inside the database, so backups include
+                   them. Each is kept 10 years unless the owner deletes it.
+Settings           Agency details, schedule settings, logins and backups,
+                   Outlook calendar sync, and CMS plan data (import the yearly
+                   Landscape files, then add plans to a recommendation in one
+                   click).
                    Logins (optional): turn them on to give each person a PIN and
                    a role (Owner, Licensed agent, Assistant). Assistants can't
                    see recommendations or commissions or record applications.
@@ -85,8 +106,10 @@ Double-click "Load example cases.bat" to add 13 made-up clients with a case of
 every type (new to Medicare, plan change, annual review, Medicare Supplement,
 Part D, service) at every stage, including closed ones, with tasks, calls,
 appointments, Scope of Appointment records, plans, recommendations, commissions
-and intakes, plus 3 new intakes in the inbox and
-about 28 calendar entries (meetings, calls, seminars, team huddles).
+and intakes, plus 3 new intakes in the inbox, about 28 calendar entries,
+two Medigap clients in birthday-rule states, an AEP review list part-way
+through, licenses and certifications, HIPAA binder records, two stored
+documents and some marketing spend.
 Some examples have deliberate compliance problems (a late SOA, a missing SOA,
 an unrecorded call) so the Compliance checks page has something to show.
 Then refresh the browser. "Remove example cases.bat" deletes them again.
@@ -143,6 +166,19 @@ Double-click "Build Argent Intake exe.bat" (needs Python and an internet
 connection the first time). ArgentIntake.exe appears in this folder and uses
 the same data folder. Windows SmartScreen may warn the first time because the
 .exe is not code-signed: choose "More info" > "Run anyway".
+
+------------------------------------------------------------
+OUTLOOK / MICROSOFT 365 CALENDAR
+------------------------------------------------------------
+Settings -> Outlook / Microsoft 365 calendar -> "Set up". The steps are on
+that screen (about 10 minutes, once): register a free app at
+entra.microsoft.com, turn on "Allow public client flows", add the
+Calendars.ReadWrite permission, paste its Application (client) ID, then
+Connect and enter the code shown at microsoft.com/devicelogin.
+Appointments then appear in Outlook (and on your phone), changes made in
+Outlook come back here within a few minutes, and your other Outlook events
+show on the schedule as grey busy time. With an Outlook.com account, set
+"Event titles" to "Type only" so client names don't leave this computer.
 
 ------------------------------------------------------------
 BACKUPS AND PRIVACY

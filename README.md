@@ -63,12 +63,64 @@ on the same architecture as [MeridianDesk](https://github.com/Dotsong/meridian-)
   service call, seminar, meeting and blocked time. Office hours, slot size, open days,
   locations and default lengths are in Schedule settings.
 - **Book of business**: every plan your clients hold or applied for, with CSV export.
-- **Compliance checks**: missing or late SOAs, unrecorded calls or calls without the
-  TPMO disclaimer, prospects without permission to contact, applications with no
-  election period or no recorded recommendation, and invalid MBIs.
+- **Compliance** (three tabs):
+  - *Checks*: missing or late SOAs, unrecorded calls or calls without the TPMO
+    disclaimer, recorded calls with no recording saved, prospects without permission
+    to contact or whose permission has run out (12 months), applications with no
+    election period or no recorded recommendation, invalid MBIs, plus anything due in
+    licensing and the HIPAA binder.
+  - *Licensing & certifications*: state licenses, carrier appointments, yearly AHIP
+    and carrier certifications and E&O per agent, a "ready to sell" table by carrier
+    and state, expiry warnings, and a warning in "Record application" when the agent
+    isn't licensed, appointed or certified for that carrier, state and plan year.
+  - *HIPAA binder*: the yearly checklist (risk assessment, policies, encryption,
+    backups, access review...), business associate agreements, staff training records,
+    and an incident log that works out the breach-notification deadlines.
+- **Outreach** (four tabs):
+  - *Annual review (AEP)*: builds the year's review list from every client with an
+    active MA / Part D / SNP plan; track letter sent, contacted, review booked, changed
+    or kept; print mail-merge letters (with the TPMO disclaimer) or export a mailing list;
+    "Start review" opens an annual-review case and puts it on the To schedule list.
+  - *Birthday rule*: Medigap clients in birthday / anniversary-rule states (17 states,
+    editable table) with their next window and what they can switch to.
+  - *Messages*: email, text and letter templates with merge fields. Marketing templates
+    add the TPMO disclaimer and warn when there's no permission to contact. Every
+    message sent is logged on the client.
+  - *Lead sources*: leads, appointments, enrollments, commissions and marketing spend
+    by source, with cost per lead and per enrollment. The intake form asks "How did you
+    hear about us?".
+- **Documents**: store signed SOAs, POA papers, confirmations, creditable coverage
+  letters and call recordings on the client or case (up to 40 MB each). Files are kept
+  inside the database, so every backup includes them, and each one has a keep-until
+  date (10 years by default) that blocks early deletion. Calls also take a recording
+  link or ID.
+- **CMS plan data**: import CMS's yearly Landscape files (MA and PDP) for your states,
+  then pick plans straight into a recommendation's comparison table.
+- **Outlook / Microsoft 365 calendar sync** (optional): two-way sync with Microsoft 365
+  or Outlook.com through Microsoft Graph (see below). Other Outlook events show on the
+  schedule as busy time. Or download the schedule as an .ics calendar file.
 - **Dashboard**: enrollment-season banner, pipeline, intakes per week, upcoming
   appointments with SOA status, clients turning 65, tasks due and pending applications.
 - Light and dark themes, daily automatic backups and a JSON export.
+
+## Outlook calendar sync
+
+Settings → *Outlook / Microsoft 365 calendar*. One-time setup (about 10 minutes):
+
+1. Sign in at [entra.microsoft.com](https://entra.microsoft.com) with the account whose calendar you use
+   (Outlook.com accounts work too).
+2. App registrations → New registration: name *Argent Intake*, account type *Accounts in any
+   organizational directory and personal Microsoft accounts*, no redirect URI.
+3. Authentication → *Allow public client flows*: **Yes**.
+4. API permissions → Microsoft Graph → Delegated → **Calendars.ReadWrite** (User.Read is already there).
+5. Paste the Application (client) ID into Argent Intake and click **Connect**: you get a code to enter at
+   microsoft.com/devicelogin. No password is typed into Argent Intake.
+
+After that it syncs every 5 minutes and shortly after any change. Appointments booked here appear in
+Outlook; moving or deleting them in Outlook updates them here; if one changed in both places, this app's
+version wins. Event titles can show initials, the appointment type only, or full names (use full names only
+with a Microsoft 365 business account covered by Microsoft's BAA). The sync code is in `outlook_sync.py`
+(standard library only).
 
 ## Run
 
@@ -126,7 +178,9 @@ there are no logins, and the data lives in the visitor's browser.
 
 `python tools/example_cases.py` (or `Load example cases.bat`) adds 13 fictional
 clients with a case of every type at every stage (including closed ones),
-recommendations, commissions, appointments and 3 inbox intakes. Dates are
+recommendations, commissions, appointments, 3 inbox intakes, two Medigap clients in
+birthday-rule states, an AEP review list, licensing, HIPAA binder records, documents and
+marketing spend. Dates are
 relative to today. `--remove` (or `Remove example cases.bat`) deletes them.
 
 ## Test files

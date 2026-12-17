@@ -28,6 +28,7 @@ const INTAKE_FORMS = {
         { k: "best_time", label: "Best time to reach you", type: "text" },
         { k: "language", label: "Preferred language", type: "text", hint: "Tell us if you'd like an interpreter" },
         { k: "authorized_rep", label: "Someone who helps you with decisions", type: "text", full: true, hint: "Name, relationship and phone - e.g. power of attorney or caregiver" },
+        { k: "how_heard", label: "How did you hear about us?", type: "select", opts: ["", "Seminar or event", "Friend or family", "Doctor's office", "Mailer or postcard", "Online search", "Social media", "TV, radio or newspaper", "I'm a current client", "Other"] },
       ]},
       { title: "Your Medicare today", fields: [
         { k: "medicare_status", label: "Do you have Medicare yet?", type: "radio", full: true, opts: ["Part A and Part B", "Part A only", "Not yet enrolled", "Not sure"] },

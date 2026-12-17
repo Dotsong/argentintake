@@ -84,15 +84,18 @@ const SCH = { mode: (() => { try { return localStorage.getItem("argent-cal-mode"
 try { SCH.tlDays = +localStorage.getItem("argent-tl-days") || 7; } catch (e) {}
 
 async function loadSchedule(from, to) {
-  const [appts, waiting, upcoming, clients, cases, settings] = await Promise.all([
+  const [appts, waiting, upcoming, clients, cases, settings, busy] = await Promise.all([
     api(`appointments?from=${from}&to=${to}&limit=5000`), api("appointments?status=waiting&limit=1000"),
     api(`appointments?from=${today()}&to=${addDaysISO(today(), 120)}&limit=5000`),
-    api("clients?limit=5000"), api("cases?limit=5000"), api("settings")]);
+    api("clients?limit=5000"), api("cases?limit=5000"), api("settings"),
+    api(`outlook_events?from=${from}&to=${to}&limit=5000`).catch(() => [])]);
   const cBy = Object.fromEntries(clients.map((c) => [c.id, c]));
   const caseBy = Object.fromEntries(cases.map((c) => [c.id, c]));
   const decorate = (a) => ({ ...a, name: a.client_id ? (cBy[a.client_id]?.name || "Deleted client") : (a.title || typeLabel(a.kind)) });
   return { appts: appts.map(decorate).filter((a) => a.status !== "waiting"), waiting: waiting.map(decorate), upcoming: upcoming.map(decorate),
-    clients, cBy, cases, caseBy, S: schedSettings(settings), raw: settings };
+    clients, cBy, cases, caseBy, S: schedSettings(settings), raw: settings,
+    // other events in the connected Outlook calendar: read-only busy time
+    busy: busy.filter((b) => !b.all_day).map((b) => ({ ...b, id: `o${b.id}`, name: `Outlook: ${b.subject || "Busy"}`, status: "busy", kind: "outlook" })) };
 }
 
 /* ---------------- undo toast ---------------- */
@@ -246,7 +249,7 @@ async function handleDrop(p, t) {
 function conflicts(a) {
   if (!a.start) return [];
   const s = a.start, e = apptEnd(a);
-  return (SCH.data?.appts || []).filter((b) => b.id !== a.id && b.start && !["cancelled", "no_show", "waiting"].includes(b.status) &&
+  return [...(SCH.data?.appts || []), ...(SCH.data?.busy || [])].filter((b) => b.id !== a.id && b.start && !["cancelled", "no_show", "waiting"].includes(b.status) &&
     b.start < e && apptEnd(b) > s);
 }
 
@@ -339,6 +342,10 @@ function renderGrid(main, days) {
     <div class="tg-body" style="height:${Math.round(span * pxPerMin)}px">
       <div class="tg-hours">${hours.map((m) => `<span style="top:${(m - S.open) / span * 100}%">${fmtMin(m)}</span>`).join("")}</div>
       ${days.map((d) => `<div class="tg-col ${d === T ? "today" : ""}" data-drop="col" data-date="${d}" style="--slot:${S.slot / span * 100}%;--hour:${60 / span * 100}%;--off:${(Math.ceil(S.open / 60) * 60 - S.open) / span * 100}%">
+        ${(SCH.data.busy || []).filter((b) => b.start.slice(0, 10) <= d && b.end.slice(0, 10) >= d).map((b) => {
+          const s0 = b.start.slice(0, 10) < d ? S.open : minOf(b.start), e0 = b.end.slice(0, 10) > d ? S.close : minOf(b.end);
+          const s1 = Math.max(s0, S.open), e1 = Math.min(e0, S.close); if (e1 <= s1) return "";
+          return `<div class="obusy" style="top:${(s1 - S.open) / span * 100}%;height:${(e1 - s1) / span * 100}%" title="${h(`${b.name} · ${fmtT(b.start)}–${fmtT(b.end)} · from your Outlook calendar`)}"><span>${h(b.name)}</span></div>`; }).join("")}
         ${layoutDay(visibleAppts(d)).map((it) => apptBlockHtml(it, S)).join("")}
         ${d === T && nowMin > S.open && nowMin < S.close ? `<div class="now-line" style="top:${(nowMin - S.open) / span * 100}%"></div>` : ""}</div>`).join("")}
     </div></div>
@@ -619,7 +626,7 @@ async function apptEditor(v0 = {}) {
   if (f.room) f.room.addEventListener("change", check);
   // a client dropped on a month day: suggest the first free slot
   if (!time0 && v0.date && (!editing || v0.fromWaiting)) {
-    const dayAppts = (SCH.data?.appts || []).filter((a) => a.start?.startsWith(v0.date) && !["cancelled", "no_show"].includes(a.status));
+    const dayAppts = [...(SCH.data?.appts || []), ...(SCH.data?.busy || [])].filter((a) => a.start?.slice(0, 10) <= v0.date && apptEnd(a).slice(0, 10) >= v0.date && !["cancelled", "no_show"].includes(a.status));
     const need = +f.duration.value;
     for (let mm = S.open; mm + need <= S.close; mm += S.slot) {
       const st = `${v0.date}T${hm(mm)}`, e = addMinDT(st, need);
@@ -863,6 +870,8 @@ async function todayClientsView(dateArg) {
     const kind = its[0]?.kind === "referral" && !c.ptc_date ? "referral" : "beneficiary";
     flagsBy[cid] = MEDICARE.flags(facts, { kind }).filter((f) => f.level === "warn" || /Authorized representative|Preferred language|ESRD|Medicaid|Extra Help/.test(f.text))
       .map((f) => f.text.split(/[.:]/)[0]);
+    const ptc = MEDICARE.ptcStatus(c.ptc_date);
+    if (c.kind === "prospect" && ["expired", "expiring"].includes(ptc.status)) flagsBy[cid].push(ptc.status === "expired" ? "Permission to contact expired" : "Permission to contact expiring");
   }));
   const now = nowDT(), isToday = date === T;
   const nextId = isToday ? (appts.find((a) => apptEnd(a) > now && !["completed", "no_show", "checked_in"].includes(a.status)) || {}).id : null;

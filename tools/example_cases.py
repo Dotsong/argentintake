@@ -10,6 +10,7 @@ relative to today. All people are made up; the Medicare numbers follow the MBI
 format but are not real. Example records are tagged "[example]" in their notes.
 """
 import datetime as dt
+import hashlib
 import json
 import os
 import sys
@@ -450,8 +451,126 @@ def add(con):
                     (it["kind"], "new", it["name"], ans["email"], ans["phone"],
                      (ans.get("reason_detail") or ans.get("referral_detail") or ans.get("request_detail") or "")[:300],
                      json.dumps(ans), stamp(it["days"], 11)))
+    add_extras(con)
     n_appts = con.execute("SELECT COUNT(*) FROM appointments").fetchone()[0]
-    print(f"Added {n_cases} example cases (all 6 case types, open and closed), {len(INBOX)} new intakes in the inbox and the appointments that go with them ({n_appts} on the calendar).")
+    print(f"Added {n_cases} example cases (all 6 case types, open and closed), {len(INBOX)} new intakes in the inbox, the appointments that go with them ({n_appts} on the calendar), and example licensing, HIPAA, outreach, documents and marketing records.")
+
+
+def selling_year():
+    return TODAY.year + 1 if TODAY.month >= 7 else TODAY.year
+
+
+def tiny_pdf(lines):
+    """A small, valid one-page PDF with a few lines of text (for the example documents)."""
+    text = "BT /F1 12 Tf 72 720 Td 16 TL " + " ".join(f"({ln.replace('(', '[').replace(')', ']')}) '" for ln in lines) + " ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            f"<< /Length {len(text)} >>\nstream\n{text}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offs = "%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out.encode()))
+        out += f"{i} 0 obj\n{o}\nendobj\n"
+    x = len(out.encode())
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offs)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n"
+    return out.encode()
+
+
+def add_extras(con):
+    """Example data for licensing, HIPAA, outreach, messages, documents and lead sources."""
+    cid = {r["name"]: r["id"] for r in con.execute("SELECT id, name FROM clients WHERE notes LIKE ?", (f"%{TAG}%",))}
+    yr = selling_year()
+    # lead sources
+    for name, src in {"Gloria Mendes": "Seminar or event", "Walter Briggs": "Mailer or postcard", "Henry Castillo": "Friend or family",
+                      "Ruth Abernathy": "Mailer or postcard", "Evelyn Park": "Referral: Sunrise Senior Living", "Samuel Ortiz": "I'm a current client",
+                      "Patricia Nolan": "Online search", "Martin Kessler": "Friend or family", "Annie Liu": "Referral: Bayview Family Medicine",
+                      "Joseph Wright": "Seminar or event", "Carol Whitfield": "Social media", "Bernard Hayes": "I'm a current client",
+                      "Lorraine Dubois": "Doctor's office"}.items():
+        if name in cid:
+            con.execute("UPDATE clients SET lead_source=?, state='FL' WHERE id=?", (src, cid[name]))
+    # a prospect whose permission to contact runs out soon
+    con.execute("UPDATE clients SET ptc_date=? WHERE id=?", (day(-352), cid["Gloria Mendes"]))
+    # two Medigap clients in birthday-rule states (no case yet)
+    bd = TODAY + dt.timedelta(days=12)
+    for name, dob, zip_, st, carrier, plan, prem, eff in (
+            ("Dorothy Hale", dt.date(1952, bd.month, min(bd.day, 28)).isoformat(), "97214", "OR", "Mutual of Omaha", "Medicare Supplement Plan G", "$238.40", "2019-03-01"),
+            ("Frank Delgado", dt.date(1950, (TODAY.month % 12) + 1, 9).isoformat(), "89502", "NV", "Anthem", "Medicare Supplement Plan N", "$171.00", "2021-07-01")):
+        c = con.execute("INSERT INTO clients(name,kind,dob,phone,zip,state,part_a_date,part_b_date,ptc_date,lead_source,notes,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (name, "client", dob, "(555) 610-" + str(4000 + len(name)), zip_, st, eff, eff, day(-200), "Friend or family", TAG, stamp(-400))).lastrowid
+        cid[name] = c
+        con.execute("INSERT INTO policies(client_id,carrier,plan_name,plan_type,effective_date,status,premium,notes) VALUES (?,?,?,?,?,?,?,?)",
+                    (c, carrier, plan, "Medigap", eff, "active", prem, TAG))
+    # licensing & certifications for the example agent
+    lic = [("state_license", "FL", "", "W123456", "", day(-1400), day(45)), ("state_license", "OR", "", "OR-3311982", "", day(-600), day(500)),
+           ("eo", "", "", "EO-55-1902", "", day(-200), day(165)), ("ahip", "", "", "", str(yr), day(-150), "")]
+    for carrier in ("Humana", "Aetna", "UnitedHealthcare", "Wellcare", "Mutual of Omaha", "Cigna", "Anthem"):
+        lic.append(("carrier_appointment", "FL", carrier, f"{carrier[:3].upper()}-{sum(map(ord, carrier)) * 37 % 90000 + 10000}", "", day(-900), ""))
+    for carrier in ("Humana", "Aetna", "UnitedHealthcare", "Wellcare"):
+        lic.append(("carrier_cert", "", carrier, "", str(yr), day(-120), ""))
+    for kind, st, carrier, num, py, issued, exp in lic:
+        con.execute("INSERT INTO licenses(agent,kind,state,carrier,number,plan_year,issued,expires,status,notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    ("Jordan Lee", kind, st, carrier, num, py, issued, exp, "active", TAG))
+    # HIPAA binder
+    if not con.execute("SELECT value FROM settings WHERE key='hipaa_checklist'").fetchone():
+        chk = {"officer": {"done": day(-700), "notes": "Jordan Lee"}, "risk_assessment": {"done": day(-320), "notes": ""},
+               "policies": {"done": day(-320), "notes": ""}, "encryption": {"done": day(-90), "notes": "BitLocker on both office PCs"},
+               "backups": {"done": day(-110), "notes": "USB drive in the safe"}, "access": {"done": day(-40), "notes": ""}}
+        con.execute("INSERT OR REPLACE INTO settings VALUES ('hipaa_checklist', ?)", (json.dumps(chk),))
+        con.execute("INSERT OR REPLACE INTO settings VALUES ('examples_hipaa', '1')")
+    for v in (("Microsoft 365", "Email and calendar", "yes", day(-500), day(230), "Microsoft Online Services DPA"),
+              ("RingCentral", "Phones and call recording", "yes", day(-420), day(310), ""),
+              ("DocuSign", "E-signatures (SOAs, applications)", "yes", "", "", "Waiting for their BAA")):
+        con.execute("INSERT INTO baas(vendor,service,phi,signed,renews,contact,notes) VALUES (?,?,?,?,?,?,?)", (*v[:5], "", f"{v[5]} {TAG}".strip()))
+    for v in (("Jordan Lee", "HIPAA privacy & security", day(-200), day(165)), ("Jordan Lee", "Fraud, waste & abuse (FWA)", day(-200), day(165)),
+              ("Maria Santos", "HIPAA privacy & security", day(-380), day(-15))):
+        con.execute("INSERT INTO trainings(person,course,completed,expires,notes) VALUES (?,?,?,?,?)", (*v, TAG))
+    con.execute("INSERT INTO incidents(discovered,occurred,description,phi_involved,individuals,risk_assessment,is_breach,carriers_notified,status,notes) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (day(-20), day(-21), "Plan comparison emailed to the wrong address (a typo in the client's email).", "Name, date of birth, plan names",
+                 1, "Recipient replied and confirmed deletion. No Medicare number in the email.", "unknown", day(-18), "open", TAG))
+    # documents: signed SOA on Henry's case, creditable coverage letter for Walter
+    henry_case = con.execute("SELECT id FROM cases WHERE client_id=?", (cid["Henry Castillo"],)).fetchone()[0]
+    for client, case_id, kind, name, lines in (
+            ("Henry Castillo", henry_case, "soa", "Scope of Appointment - Henry Castillo.pdf",
+             ["Scope of Appointment (example document)", "Beneficiary: Henry Castillo", "Products: Medicare Advantage, Part D",
+              f"Signed: {day(-9)}", "Agent: Jordan Lee"]),
+            ("Walter Briggs", None, "creditable", "Creditable coverage letter - Walter Briggs.pdf",
+             ["Notice of Creditable Prescription Drug Coverage (example)", "Employer plan: Acme Corp Retiree Plan", "Coverage ends: end of next month"])):
+        data = tiny_pdf(lines)
+        d = con.execute("INSERT INTO documents(client_id,case_id,kind,name,mime,size,sha256,uploaded_by,retain_until,notes,uploaded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (cid[client], case_id, kind, name, "application/pdf", len(data), hashlib.sha256(data).hexdigest(), "Jordan Lee",
+                         (TODAY.replace(year=TODAY.year + 10) if not (TODAY.month == 2 and TODAY.day == 29) else TODAY.replace(year=TODAY.year + 10, day=28)).isoformat(), TAG, stamp(-8))).lastrowid
+        con.execute("INSERT INTO document_files(id,data) VALUES (?,?)", (d, data))
+    # where the recordings of recorded calls are kept
+    for i, (aid,) in enumerate(con.execute("SELECT a.id FROM activities a JOIN cases c ON c.id=a.case_id JOIN clients cl ON cl.id=c.client_id "
+                                          "WHERE a.recorded='yes' AND cl.notes LIKE ? ORDER BY a.id", (f"%{TAG}%",)).fetchall()):
+        if i % 3 != 2:      # leave a few without, so Compliance has something to show
+            con.execute("UPDATE activities SET recording_ref=? WHERE id=?", (f"RingCentral call ID 7{aid:05d}{i}", aid))
+    # marketing spend
+    for src, m, amt, note in (("Seminar or event", -2, 650, "Bayview Library seminars: room, lunch, handouts"), ("Mailer or postcard", -3, 1800, "5,000 T65 postcards"),
+                              ("Social media", -1, 300, "Facebook ads"), ("Seminar or event", 0, 420, "Seminar room and lunch")):
+        y, mo = TODAY.year, TODAY.month + m
+        while mo < 1:
+            mo += 12; y -= 1
+        con.execute("INSERT INTO marketing_costs(source,month,amount_cents,notes) VALUES (?,?,?,?)", (src, f"{y}-{mo:02d}", amt * 100, f"{note} {TAG}"))
+    # this year's AEP review list, part-way through
+    aep_year = str(yr)
+    camp = con.execute("INSERT INTO campaigns(name,kind,year,notes) VALUES (?,?,?,?)", (f"{aep_year} annual review (AEP)", "aep", aep_year, TAG)).lastrowid
+    plans = con.execute("SELECT p.id, p.client_id, cl.name FROM policies p JOIN clients cl ON cl.id=p.client_id WHERE p.status='active' "
+                        "AND p.plan_type IN ('MAPD','MA','PDP','D-SNP','C-SNP','I-SNP') AND cl.notes LIKE ? ORDER BY cl.name", (f"%{TAG}%",)).fetchall()
+    states = ["kept", "changed", "letter_sent", "booked", "to_contact", "kept", "contacted", "letter_sent", "to_contact"]
+    seen = set()
+    for i, (pid, client_id, name) in enumerate(plans):
+        if client_id in seen:
+            continue
+        seen.add(client_id)
+        stt = states[len(seen) % len(states)]
+        con.execute("INSERT INTO campaign_members(campaign_id,client_id,policy_id,status,letter_sent_at,contacted_at) VALUES (?,?,?,?,?,?)",
+                    (camp, client_id, pid, stt, day(-60) if stt != "to_contact" else "", day(-30) if stt in ("kept", "changed", "booked", "contacted") else ""))
+        if stt != "to_contact":
+            con.execute("INSERT INTO messages(client_id,campaign_id,channel,template,purpose,subject,body,sent_to,sent_by,sent_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (client_id, camp, "letter", "Annual review (AEP) letter", "marketing", f"Your {aep_year} Medicare plan review",
+                         f"Dear {name.split()[0]}, every fall your Medicare plan can change... (example letter)", "", "Jordan Lee", stamp(-60, 9)))
 
 
 def remove(con):
@@ -464,6 +583,10 @@ def remove(con):
         con.execute(f"DELETE FROM clients WHERE id IN ({q})", ids)   # plans and appointments are removed with the client
     con.execute("DELETE FROM appointments WHERE client_id IS NULL AND notes LIKE ?", (f"%{TAG}%",))
     con.execute("DELETE FROM commissions WHERE notes LIKE ?", (f"%{TAG}%",))
+    for t in ("licenses", "baas", "trainings", "incidents", "marketing_costs", "campaigns", "documents"):
+        con.execute(f"DELETE FROM {t} WHERE notes LIKE ?", (f"%{TAG}%",))
+    if con.execute("SELECT value FROM settings WHERE key='examples_hipaa'").fetchone():
+        con.execute("DELETE FROM settings WHERE key IN ('hipaa_checklist','examples_hipaa')")
     names = [i["name"] for i in INBOX]
     inbox = con.execute(f"DELETE FROM intakes WHERE status='new' AND data LIKE ? AND name IN ({','.join('?' * len(names))})",
                         ['%"sample": "yes"%'] + names).rowcount
